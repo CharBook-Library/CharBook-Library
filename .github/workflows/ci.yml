@@ -73,3 +73,81 @@ jobs:
 
       - name: Run Tests
         run: node --experimental-strip-types --test tests/*.test.mts
+
+  e2e-selenium:
+    name: Regression E2E (Selenium headless)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      E2E_BASE_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          extensions: dom, fileinfo, mbstring, pdo_sqlite, sqlite3, zip
+          coverage: none
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            e2e/selenium/package-lock.json
+
+      - name: Prepare API with seeded SQLite
+        working-directory: apps/api
+        run: |
+          cp .env.example .env
+          sed -i 's/^CACHE_STORE=.*/CACHE_STORE=array/' .env
+          composer install --prefer-dist --no-interaction --no-progress
+          php artisan key:generate --force
+          touch database/database.sqlite
+          php artisan migrate --seed --force
+
+      - name: Start API
+        working-directory: apps/api
+        env:
+          PHP_CLI_SERVER_WORKERS: "4"
+        run: nohup php artisan serve --host=127.0.0.1 --port=8000 > "$RUNNER_TEMP/api.log" 2>&1 &
+
+      - name: Build and start web
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run build
+          nohup npx next start -H 127.0.0.1 -p 3000 > "$RUNNER_TEMP/web.log" 2>&1 &
+
+      - name: Wait for API and web
+        run: |
+          for url in http://127.0.0.1:8000/api/books http://127.0.0.1:3000/catalogo; do
+            for i in $(seq 1 60); do
+              curl -fsS -o /dev/null "$url" && break
+              sleep 2
+            done
+            curl -fsS -o /dev/null "$url"
+          done
+
+      - name: Run Selenium suite
+        working-directory: e2e/selenium
+        run: |
+          npm ci
+          npm run test:ci
+
+      - name: Upload Selenium report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-selenium
+          path: |
+            e2e/selenium/reports
+            ${{ runner.temp }}/api.log
+            ${{ runner.temp }}/web.log
+          if-no-files-found: ignore
