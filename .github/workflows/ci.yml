@@ -58,6 +58,21 @@ jobs:
     runs-on: ubuntu-latest
     needs: build      # si el build falla, esta etapa NO se ejecuta (queda como omitida)
 
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: charbook_sit
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d charbook_sit"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - name: Obtener el codigo del repositorio
         uses: actions/checkout@v4
@@ -66,7 +81,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: mbstring, xml, zip, gd, intl, bcmath, fileinfo, pdo_sqlite, sqlite3
+          extensions: mbstring, xml, zip, gd, intl, bcmath, fileinfo, pdo_sqlite, sqlite3, pdo_pgsql
           tools: composer:v2
 
       - name: Configurar entorno Node 22
@@ -91,6 +106,18 @@ jobs:
           mkdir -p reportes
           php artisan test --log-junit reportes/api-junit.xml
 
+      - name: Pruebas SIT del catálogo (Laravel + PostgreSQL)
+        id: pruebas_sit
+        working-directory: apps/api
+        env:
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: charbook_sit
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+        run: php artisan test --filter=CatalogSITTest --log-junit reportes/api-sit-postgres-junit.xml
+
       - name: Pruebas de la Web (node --test)
         id: pruebas_web
         if: always()     # se corren aunque fallen las de la API, para ver todos los resultados
@@ -106,6 +133,7 @@ jobs:
           echo "| Prueba | Resultado |" >> $GITHUB_STEP_SUMMARY
           echo "|---|---|" >> $GITHUB_STEP_SUMMARY
           echo "| API (PHPUnit) | ${{ steps.pruebas_api.outcome }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| SIT catálogo (PostgreSQL) | ${{ steps.pruebas_sit.outcome }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Web (node --test) | ${{ steps.pruebas_web.outcome }} |" >> $GITHUB_STEP_SUMMARY
 
       - name: Guardar reportes de pruebas
