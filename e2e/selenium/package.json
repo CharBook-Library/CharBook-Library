@@ -8,6 +8,7 @@
     "test:ci": "node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/junit.xml tests/*.test.mjs"
   },
   "devDependencies": {
+    "@axe-core/webdriverjs": "4.14.1",
     "selenium-webdriver": "4.51.0"
   }
 }
