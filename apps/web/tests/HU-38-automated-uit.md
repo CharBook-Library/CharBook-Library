@@ -30,6 +30,36 @@ siguen pendientes y no se marcan como cumplidos.
 | `tsc --noEmit` en `apps/web` | Pasa |
 | ESLint | No pasa: 118 errores y 50 advertencias en el repo; el alcance del lector reporta 10 errores y 7 advertencias en `premium-reader.tsx` |
 
+## Evidencia visual
+
+Las siguientes capturas se generaron el **2026-11-28**, al reproducir la prueba con
+el PDF sintético de dos páginas y un viewport de **1280×900**. No son capturas de las
+sesiones originales ni de participantes del piloto.
+
+Las imágenes muestran directamente cada canvas renderizado por PDF.js, no la interfaz
+completa del lector. En modo doble página, cada página se adjunta por separado; no se
+compusieron en una imagen conjunta.
+
+### Modo continuo
+
+Página 1:
+
+![Canvas de la página 1 del PDF sintético en modo continuo](./evidence/HU-38/hu-38-pdf-continuo-pagina-1.png)
+
+Página 2:
+
+![Canvas de la página 2 del PDF sintético en modo continuo](./evidence/HU-38/hu-38-pdf-continuo-pagina-2.png)
+
+### Modo doble página
+
+Página 1:
+
+![Canvas de la página 1 del PDF sintético en modo doble página](./evidence/HU-38/hu-38-pdf-doble-pagina-pagina-1.png)
+
+Página 2:
+
+![Canvas de la página 2 del PDF sintético en modo doble página](./evidence/HU-38/hu-38-pdf-doble-pagina-pagina-2.png)
+
 ## Audit Health Score
 
 | Dimensión | Score | Hallazgo principal |
