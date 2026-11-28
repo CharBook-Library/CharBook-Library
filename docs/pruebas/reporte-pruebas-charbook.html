@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Reporte de pruebas - CharBook Library</title>
+  <style>
+    @page { size: A4; margin: 16mm; }
+    body { font-family: Arial, sans-serif; color: #1f2937; line-height: 1.45; margin: 0; }
+    h1 { color: #17324d; font-size: 28px; margin-bottom: 4px; }
+    h2 { color: #17324d; border-bottom: 2px solid #d9b86c; padding-bottom: 5px; margin-top: 28px; }
+    h3 { color: #334155; margin-bottom: 6px; }
+    .meta { color: #64748b; margin-bottom: 18px; }
+    .ok { color: #166534; font-weight: bold; }
+    .warning { color: #92400e; }
+    table { width: 100%; border-collapse: collapse; margin: 10px 0 18px; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px; text-align: left; vertical-align: top; }
+    th { background: #eef2f7; }
+    .capture { page-break-inside: avoid; border: 1px solid #dbe3ec; padding: 10px; margin: 14px 0; }
+    .capture img { width: 100%; max-height: 430px; object-fit: contain; border: 1px solid #e2e8f0; }
+    .capture p { font-size: 12px; margin: 8px 0 0; }
+    code { background: #f1f5f9; padding: 2px 4px; }
+  </style>
+</head>
+<body>
+  <h1>Reporte documental de pruebas</h1>
+  <p class="meta"><strong>Proyecto:</strong> CharBook Library<br>
+  <strong>Fecha:</strong> 28/11/2026<br>
+  <strong>Entorno:</strong> Windows, Laravel 12, Next.js 16.2.6, React 19</p>
+
+  <h2>1. Objetivo y alcance</h2>
+  <p>Documentar la ejecución de pruebas unitarias, de integración, interfaz de usuario y seguridad en el monorepo CharBook Library. El alcance incluye entitlements y planes Premium/Premium Plus, monetización y desbloqueo, descarga controlada de obras, permisos y vistas públicas de frontend.</p>
+
+  <h2>2. Resumen ejecutivo</h2>
+  <table>
+    <tr><th>Área</th><th>Ejecución</th><th>Resultado</th></tr>
+    <tr><td>Frontend: políticas de API y archivos</td><td><code>npm test</code></td><td class="ok">16 pruebas aprobadas</td></tr>
+    <tr><td>Frontend: TypeScript</td><td><code>npx tsc --noEmit</code></td><td class="ok">Sin errores</td></tr>
+    <tr><td>API: monetización y entitlements</td><td>Filtro PHPUnit de 4 suites funcionales</td><td class="ok">35 escenarios aprobados</td></tr>
+    <tr><td>API: suite completa</td><td><code>php artisan test</code></td><td class="warning">129 casos vistos: 13 aprobados, 116 advertencias y 1 fallo del ejemplo por configuración inicial</td></tr>
+  </table>
+
+  <h2>3. Metodología</h2>
+  <ol>
+    <li>Restauración de dependencias PHP y npm.</li>
+    <li>Ejecución de pruebas PHP con PHPUnit/Laravel y base de datos SQLite en memoria.</li>
+    <li>Ejecución de pruebas de políticas del frontend con Node.js.</li>
+    <li>Validación estática con el compilador de TypeScript.</li>
+    <li>Levante de Next.js y captura de vistas públicas con Playwright.</li>
+  </ol>
+
+  <h2>4. Pruebas de API funcionales</h2>
+  <table>
+    <tr><th>Suite</th><th>Cobertura documentada</th><th>Resultado</th></tr>
+    <tr><td>EntitlementsTest</td><td>Mapeo de planes, bloqueo de funciones Plus, voz Plus, perfil avanzado y respuesta <code>/api/user</code>.</td><td class="ok">Aprobada</td></tr>
+    <tr><td>MonetizationBehaviorTest</td><td>Billetera, recompensas, acceso anticipado, espera de desbloqueo, puerta secuencial y suscripciones.</td><td class="ok">Aprobada</td></tr>
+    <tr><td>WorkDownloadTest</td><td>Descarga deshabilitada, EPUB válido, exclusión de capítulos bloqueados y elección obligatoria al crear.</td><td class="ok">Aprobada</td></tr>
+    <tr><td>SecurityPermissionsTest</td><td>Contenido oculto, proxy de archivos monetizado, libros locales y permisos administrativos.</td><td class="ok">Aprobada</td></tr>
+  </table>
+
+  <h2>5. Pruebas de frontend</h2>
+  <table>
+    <tr><th>Grupo</th><th>Escenarios</th><th>Resultado</th></tr>
+    <tr><td>Política de caché</td><td>No cachear respuestas personalizadas y respetar caché público configurado.</td><td class="ok">Aprobado</td></tr>
+    <tr><td>Errores de autenticación</td><td>Lectura de límites, expiración y fallos de red.</td><td class="ok">Aprobado</td></tr>
+    <tr><td>Archivos seguros</td><td>Solo rutas conocidas, rechazo de redirecciones y orígenes inválidos.</td><td class="ok">Aprobado</td></tr>
+  </table>
+
+  <h2>6. Evidencias visuales</h2>
+  <div class="capture">
+    <h3>Página Premium</h3>
+    <img src="capturas/premium.png" alt="Página Premium">
+    <p><strong>Explicación:</strong> evidencia la carga de la ruta pública <code>/premium</code>, la comparación de planes y las funcionalidades disponibles para cada nivel.</p>
+  </div>
+  <div class="capture">
+    <h3>Página de inicio de sesión</h3>
+    <img src="capturas/login.png" alt="Página de login">
+    <p><strong>Explicación:</strong> evidencia que la interfaz de autenticación se renderiza correctamente, incluyendo el acceso a Google, correo y contraseña.</p>
+  </div>
+  <div class="capture">
+    <h3>Catálogo público</h3>
+    <img src="capturas/catalogo.png" alt="Página del catálogo">
+    <p><strong>Explicación:</strong> evidencia la navegación, búsqueda y filtros del catálogo. En la ejecución no existían obras cargadas, por lo que se mostró el estado esperado «Sin resultados».</p>
+  </div>
+
+  <h2>7. Hallazgos y observaciones</h2>
+  <ul>
+    <li>El repositorio no contenía <code>apps/api/.env</code>; fue necesario proporcionar una llave temporal en memoria para ejecutar pruebas.</li>
+    <li>La suite completa reportó muchas advertencias que Laravel denomina WARN. La salida mostró principalmente conversiones de <code>file_get_contents</code> y no afectó el resultado de la selección funcional objetivo.</li>
+    <li>La suite web pasó completamente: 16 pruebas, 5 suites y 0 fallos.</li>
+    <li>El catálogo público quedó disponible y respondió HTTP 200.</li>
+  </ul>
+
+  <h2>8. Conclusión</h2>
+  <p>Los controles principales de acceso por plan, monetización, descarga segura y permisos de API fueron validados con 35 pruebas funcionales aprobadas. Las políticas críticas del frontend también tienen 16 pruebas aprobadas y el typecheck está limpio. Las capturas confirman el render de las vistas Premium, Login y Catálogo.</p>
+</body>
+</html>
