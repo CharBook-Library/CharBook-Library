@@ -19,6 +19,7 @@ import {
   Crown,
   Sparkles,
   Coins,
+  CircleHelp,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -271,6 +272,12 @@ function SiteHeaderContent({ pathname }: { pathname: string | null }) {
                   <Link href="/antologias" className="cursor-pointer">
                     <ListMusic className="mr-2 h-4 w-4" />
                     {tHeader("my_anthologies")}
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/soporte" className="cursor-pointer">
+                    <CircleHelp className="mr-2 h-4 w-4" />
+                    {tHeader("support")}
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>

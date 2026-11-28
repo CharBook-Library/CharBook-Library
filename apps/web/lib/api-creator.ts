@@ -21,6 +21,9 @@ import type {
   Report,
   ReportReason,
   ReportTargetType,
+  SupportTicket,
+  SupportTicketInput,
+  SupportTicketStatus,
   WorkSubmissionStatus,
 } from "./types";
 
@@ -344,6 +347,18 @@ export const reportsApi = {
       .then((r) => r.data.data),
 };
 
+export const supportTicketsApi = {
+  mine: () =>
+    apiClient
+      .get<ApiPaginated<SupportTicket>>("/me/support-tickets")
+      .then((r) => r.data),
+
+  create: (input: SupportTicketInput) =>
+    apiClient
+      .post<ApiResource<SupportTicket>>("/me/support-tickets", input)
+      .then((r) => r.data.data),
+};
+
 // ============ Admin / Staff ============
 export type AdminAccountStatus = "active" | "suspended" | "banned";
 
@@ -535,6 +550,21 @@ export const staffApi = {
         .patch<ApiResource<Report>>(`/admin/reports/${id}/dismiss`, {
           resolution_notes: notes ?? null,
         })
+        .then((r) => r.data.data),
+  },
+
+  supportTickets: {
+    list: (params?: { status?: SupportTicketStatus | "all"; page?: number }) =>
+      apiClient
+        .get<ApiPaginated<SupportTicket>>("/admin/support-tickets", { params })
+        .then((r) => r.data),
+
+    update: (
+      id: number,
+      input: { status: SupportTicketStatus; staff_response?: string | null },
+    ) =>
+      apiClient
+        .patch<ApiResource<SupportTicket>>(`/admin/support-tickets/${id}`, input)
         .then((r) => r.data.data),
   },
 

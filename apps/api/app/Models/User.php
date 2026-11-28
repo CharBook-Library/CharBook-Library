@@ -94,6 +94,11 @@ class User extends Authenticatable
         return $this->hasMany(Report::class, 'reporter_id');
     }
 
+    public function supportTickets(): HasMany
+    {
+        return $this->hasMany(SupportTicket::class);
+    }
+
     /** Es un creador activo (tiene rol creator + status approved). */
     public function isCreator(): bool
     {

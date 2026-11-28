@@ -59,6 +59,13 @@ php artisan test --filter=CatalogSITTest
 
 La CI ejecuta estas pruebas contra PostgreSQL 16 además de la suite habitual con SQLite.
 
+## Soporte al usuario
+
+Los lectores autenticados crean y consultan sus tickets en `GET/POST /api/me/support-tickets`.
+Cada folio usa el ID persistido (`SOP-000001`). El staff administra la cola en
+`GET /api/admin/support-tickets` y actualiza estado/respuesta con
+`PATCH /api/admin/support-tickets/{id}`. Los estados son `open`, `in_review` y `resolved`.
+
 ## Code of Conduct
 
 In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).

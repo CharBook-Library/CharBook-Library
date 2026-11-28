@@ -21,6 +21,7 @@ import {
   ListOrdered,
   ScrollText,
   BellRing,
+  LifeBuoy,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -59,6 +60,7 @@ const navGroups: Array<{
       { label: "Usuarios", href: "/admin/usuarios", icon: UserIcon },
       { label: "Solicitudes Creador", href: "/admin/solicitudes-creador", icon: UserCheck },
       { label: "Reportes", href: "/admin/reportes", icon: Flag },
+      { label: "Soporte", href: "/admin/soporte", icon: LifeBuoy },
     ],
   },
   {

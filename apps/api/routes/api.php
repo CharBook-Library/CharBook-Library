@@ -7,6 +7,7 @@ use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Auth\TwoFactorController;
 use App\Http\Controllers\Auth\PasskeyController;
 use App\Http\Controllers\Api\Admin\ReportController as AdminReportController;
+use App\Http\Controllers\Api\Admin\SupportTicketController as AdminSupportTicketController;
 use App\Http\Controllers\Api\Admin\AdminBroadcastController;
 use App\Http\Controllers\Api\Admin\AdminUploadedWorksController;
 use App\Http\Controllers\Api\Admin\UserAdminController;
@@ -31,6 +32,7 @@ use App\Http\Controllers\Api\BillingController;
 use App\Http\Controllers\Api\CreatorMonetizationController;
 use App\Http\Controllers\Api\MonetizationController;
 use App\Http\Controllers\Api\SecureFileController;
+use App\Http\Controllers\Api\SupportTicketController;
 use App\Http\Controllers\Api\Admin\MonetizationAdminController;
 use App\Http\Controllers\Api\FollowController;
 use App\Http\Controllers\Api\MyWorksController;
@@ -71,6 +73,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/me/password', [AccountController::class, 'changePassword']);
     Route::post('/me/avatar', [AccountController::class, 'uploadAvatar']);
     Route::patch('/me/preferences', [AccountController::class, 'updatePreferences']);
+    Route::get('/me/support-tickets', [SupportTicketController::class, 'index']);
+    Route::post('/me/support-tickets', [SupportTicketController::class, 'store']);
     // Preferencias exclusivas de Premium Plus (protegidas por entitlement).
     Route::patch('/me/plus/voice', [\App\Http\Controllers\Api\PlusController::class, 'setVoice'])
         ->middleware('entitlement:ai_voices');
@@ -550,6 +554,10 @@ Route::middleware(['auth:sanctum', 'staff', 'throttle:api'])->prefix('admin')->g
     Route::get('/reports/{report}', [AdminReportController::class, 'show']);
     Route::patch('/reports/{report}/resolve', [AdminReportController::class, 'resolve']);
     Route::patch('/reports/{report}/dismiss', [AdminReportController::class, 'dismiss']);
+
+    // ===== Soporte al usuario =====
+    Route::get('/support-tickets', [AdminSupportTicketController::class, 'index']);
+    Route::patch('/support-tickets/{supportTicket}', [AdminSupportTicketController::class, 'update']);
 
     // ===== v3: Moderación de reseñas (staff borra cualquiera) =====
     Route::delete('/reviews/{review}', [ReviewController::class, 'adminDestroy']);

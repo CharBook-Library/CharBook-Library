@@ -213,6 +213,39 @@ export interface Report {
   resolved_at: string | null;
 }
 
+export type SupportTicketCategory =
+  | "technical"
+  | "account"
+  | "reading"
+  | "payments"
+  | "other";
+
+export type SupportTicketStatus = "open" | "in_review" | "resolved";
+
+export interface SupportTicketInput {
+  subject: string;
+  category: SupportTicketCategory;
+  description: string;
+}
+
+export interface SupportTicket {
+  id: number;
+  folio: string;
+  subject: string;
+  category: SupportTicketCategory;
+  description: string;
+  status: SupportTicketStatus;
+  staff_response: string | null;
+  user?: {
+    id: number;
+    name: string;
+    username: string | null;
+  };
+  resolver?: { id: number; name: string } | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
 // ============ Social ============
 
 export interface Review {
