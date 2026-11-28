@@ -1,15 +1,21 @@
 # Evidencias visuales de pruebas de interfaz React
 
-Estas capturas muestran la evidencia incluida en la rama de evidencias de pruebas.
+Estas capturas corresponden a la interfaz React de CharBook Library ejecutada localmente.
 
-## Evidencia del commit
+## Catálogo React
 
-![Vista del commit con los archivos de pruebas](react-evidencia-commit-pruebas.png)
+![Catálogo completo de CharBook Library](react-catalogo.png)
 
-Captura del commit que incorpora pruebas y archivos de evidencia.
+Vista del catálogo con la navegación, el buscador, los filtros y las tarjetas de obras.
 
-## Evidencia de los casos de prueba
+## Inicio de sesión React
 
-![Lista de casos de prueba documentados](react-evidencia-casos-pruebas.png)
+![Inicio de sesión de CharBook Library](react-login.png)
 
-Captura complementaria con los documentos de Selenium, OWASP, SIT de Azure y rendimiento.
+Vista real del formulario de inicio de sesión.
+
+## Página Premium React
+
+![Planes Premium de CharBook Library](react-premium.png)
+
+Vista real de los planes Gratis, Premium y Premium Plus.
