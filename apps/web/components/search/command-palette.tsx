@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import Image from "next/image";
 import { useQuery } from "@tanstack/react-query";
+import { BookCover } from "@/components/book/book-cover";
 import { Search, X, Loader2, ArrowUp, ArrowDown, CornerDownLeft, Sparkles } from "lucide-react";
 import { useSearch } from "./search-context";
 import { useDebounce } from "@/hooks/use-debounce";
@@ -172,15 +172,7 @@ export function CommandPalette() {
                     )}
                   >
                     <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded border border-border/40 bg-muted">
-                      {book.cover && (
-                        <Image
-                          src={book.cover}
-                          alt={book.title}
-                          fill
-                          sizes="40px"
-                          className="object-cover"
-                        />
-                      )}
+                      <BookCover src={book.cover} title={book.title} sizes="40px" compact className="object-cover" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-semibold">{book.title}</div>

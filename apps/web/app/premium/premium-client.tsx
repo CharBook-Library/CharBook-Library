@@ -13,17 +13,17 @@ import {
   Crown,
   Download,
   HeartHandshake,
+  Coins,
   HelpCircle,
   Library,
   Palette,
-  ShieldCheck,
   Sparkles,
-  Star,
   X,
   Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { monetizationApi } from "@/lib/api-monetization";
+import { SubscribeConfirm } from "@/components/monetization/subscribe-confirm";
+import { monetizationApi, type PlansInfo } from "@/lib/api-monetization";
 import { useAuth } from "@/hooks/use-auth";
 
 type PlanTier = "free" | "premium" | "premium_plus";
@@ -43,44 +43,52 @@ const planLabels: Record<PlanTier, string> = {
   premium_plus: "Premium Plus",
 };
 
-const benefits: Array<{ icon: LucideIcon; title: string; description: string; plus?: boolean }> = [
-  { icon: ShieldCheck, title: "Sin anuncios", description: "Lectura continua sin interrupciones entre capitulos." },
-  { icon: Download, title: "Lectura offline", description: "Descargas compatibles para seguir leyendo sin conexion." },
-  { icon: Palette, title: "Temas exclusivos", description: "Ambientes de lectura mas comodos para sesiones largas." },
-  { icon: Library, title: "Premium Picks", description: "Selecciones editoriales y recomendaciones destacadas." },
-  { icon: Palette, title: "Personalizacion avanzada", description: "Temas, tipografias y ajustes de lectura exclusivos." },
-  { icon: BadgeCheck, title: "Distintivo Premium", description: "Una marca visible de apoyo dentro de tu perfil." },
-  { icon: Zap, title: "Acceso anticipado", description: "Premium Plus abre capitulos exclusivos antes.", plus: true },
-  { icon: HeartHandshake, title: "Mayor apoyo a creadores", description: "Premium Plus fortalece el ecosistema de autores.", plus: true },
-];
+type Benefit = { icon: LucideIcon; title: string; description: string; plus?: boolean };
+type ComparisonRow = { label: string; free: boolean | string; premium: boolean | string; plus: boolean | string };
 
-const comparisonRows = [
-  // ── Premium ──
-  { label: "Anuncios", free: "Con anuncios", premium: "Sin anuncios", plus: "Sin anuncios" },
-  { label: "Leer todo sin bloqueos (libros, series, cómics)", free: false, premium: true, plus: true },
-  { label: "Recomendaciones inteligentes", free: false, premium: true, plus: true },
-  { label: "Temas de lectura premium", free: "Básicos", premium: true, plus: true },
-  { label: "Tipografías premium", free: "Básicas", premium: true, plus: true },
-  { label: "Soporte prioritario", free: false, premium: true, plus: true },
-  // ── Premium Plus ──
-  { label: "Audiolibros IA", free: false, premium: false, plus: "Próximamente" },
-  { label: "Elegir voz IA", free: false, premium: false, plus: true },
-  { label: "Perfil avanzado (banners)", free: false, premium: false, plus: true },
-  { label: "Acceso anticipado", free: false, premium: false, plus: true },
-  { label: "Insignia Premium Plus", free: false, premium: false, plus: true },
-  { label: "Apoyo a creadores", free: false, premium: false, plus: true },
-  { label: "Resumen de libros y por capítulo", free: false, premium: false, plus: "Próximamente" },
-  { label: "Acceso prioritario a novedades", free: false, premium: false, plus: true },
-];
+function buildBenefits(plusGift: number): Benefit[] {
+  return [
+    { icon: Library, title: "Lectura sin bloqueos", description: "Todos los capítulos y obras de pago, sin gastar CharCoins. Premium no incluye el acceso anticipado." },
+    { icon: Palette, title: "Temas y tipografías", description: "Ambientes y letras de lectura exclusivos para sesiones largas." },
+    { icon: HeartHandshake, title: "Apoyas a los autores", description: "Cada mes una parte de tu suscripción se reparte entre los autores de las obras de pago que lees." },
+    { icon: Zap, title: "Acceso anticipado", description: "Lee los capítulos que los autores publican antes para Premium Plus.", plus: true },
+    { icon: Download, title: "Descargas en PDF y EPUB", description: "Copias personales de las obras cuyos autores lo permiten y de los clásicos de dominio público.", plus: true },
+    ...(plusGift > 0
+      ? [{ icon: Coins, title: `${plusGift} CharCoins al mes`, description: "CharCoins Reward de regalo con cada mes pagado. Se quedan en tu billetera aunque canceles.", plus: true }]
+      : []),
+    { icon: BadgeCheck, title: "Insignia y perfil Plus", description: "Insignia Premium Plus y fondos exclusivos para tu perfil.", plus: true },
+  ];
+}
 
-const faqs = [
-  ["Puedo cancelar cuando quiera?", "Si. La gestion del plan se hace desde el portal de facturacion cuando tu cuenta tenga una suscripcion activa."],
-  ["Que pasa si cambio de plan?", "CharBook muestra el plan vigente que confirma el proveedor de pago o que otorgo un super admin."],
-  ["Las monedas son parte de Premium?", "No. Premium es tu experiencia de lectura; las CharCoins viven en su propio espacio y se gestionan desde la pagina de CharCoins."],
-  ["Como funciona Premium Plus?", "Incluye todo Premium y suma acceso anticipado, catalogo Unlimited participante, recompensas exclusivas y mas apoyo a creadores."],
-  ["Puedo usar Premium en web y movil?", "La cuenta es la misma. Cada beneficio aparece donde CharBook ya tenga soporte disponible."],
-  ["Como apoyo a los creadores?", "Al suscribirte ayudas a financiar lecturas seleccionadas, herramientas de publicacion y programas para autores participantes."],
-];
+function buildComparison(plusGift: number, aiSummaries: boolean): ComparisonRow[] {
+  return [
+    { label: "Catálogo gratuito, biblioteca y comunidad", free: true, premium: true, plus: true },
+    { label: "Capítulos y obras de pago sin CharCoins", free: false, premium: true, plus: true },
+    { label: "Acceso anticipado", free: false, premium: false, plus: true },
+    { label: "Temas de lectura", free: "Básicos", premium: "Exclusivos", plus: "Exclusivos" },
+    { label: "Tipografías de lectura", free: "Básicas", premium: "Exclusivas", plus: "Exclusivas" },
+    { label: "Descargas en PDF y EPUB", free: false, premium: false, plus: true },
+    { label: "CharCoins Reward de regalo", free: false, premium: false, plus: plusGift > 0 ? `${plusGift} al mes` : false },
+    { label: "Resúmenes con IA de libros y capítulos", free: false, premium: false, plus: aiSummaries ? true : "Próximamente" },
+    { label: "Audiolibros con voz IA", free: false, premium: false, plus: "Próximamente" },
+    { label: "Perfil avanzado (fondos)", free: false, premium: false, plus: true },
+    { label: "Insignia Premium Plus", free: false, premium: false, plus: true },
+  ];
+}
+
+function buildFaqs(plusGift: number): Array<[string, string]> {
+  return [
+    ["¿Cuánto cuesta y cuándo se cobra?", "El precio aparece en cada plan, en dólares al mes. Se cobra al suscribirte y luego cada mes en la misma fecha. Te avisamos por correo al menos 5 días antes de cada renovación."],
+    ["¿Puedo cancelar cuando quiera?", "Sí, desde Ajustes → Suscripciones, en cualquier momento y sin penalización. Conservas los beneficios hasta el final del mes ya pagado y no se vuelve a cobrar."],
+    ["¿Hay reembolsos?", "Los meses ya iniciados no se reembolsan, salvo lo que diga la ley o si hubo un cobro por error. Escríbenos y lo revisamos."],
+    ["¿Qué pasa si cambio de plan?", "Al pasar de Premium a Premium Plus, Stripe calcula la diferencia proporcional del mes en curso. Tu plan cambia en cuanto se confirma el pago."],
+    ["¿Necesito CharCoins si tengo un plan?", plusGift > 0
+      ? `No para leer: el plan ya incluye los capítulos y obras de pago. Premium Plus además te regala ${plusGift} CharCoins Reward cada mes, que puedes usar si algún día cancelas.`
+      : "No para leer: el plan ya incluye los capítulos y obras de pago. Las CharCoins sirven para desbloquear sin plan."],
+    ["¿Cómo apoyo a los creadores?", "Cada mes, una parte de lo que pagas se reparte entre los autores de las obras de pago que leíste con tu plan."],
+    ["¿Funciona en web y en la app?", "Sí, es la misma cuenta. Algunas funciones, como las descargas, por ahora solo están en la web."],
+  ];
+}
 
 function BooleanState({ value }: { value: boolean | string }) {
   if (typeof value === "string") return <span className="text-sm text-muted-foreground">{value}</span>;
@@ -91,9 +99,9 @@ function BooleanState({ value }: { value: boolean | string }) {
   );
 }
 
-function formatPrice(value: number | string | undefined, fallback: string) {
-  if (value === undefined || value === null || value === "") return fallback;
-  return `$${Number(value).toFixed(2)}/mes`;
+function formatPrice(value: number | string | undefined | null) {
+  if (value === undefined || value === null || value === "") return "US$— al mes";
+  return `US$${Number(value).toFixed(2)} al mes`;
 }
 
 export function PremiumClient() {
@@ -102,6 +110,12 @@ export function PremiumClient() {
   const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
   const [busy, setBusy] = useState<PlanTier | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [plans, setPlans] = useState<PlansInfo | null>(null);
+  const [confirmPlan, setConfirmPlan] = useState<"premium" | "premium_plus" | null>(null);
+
+  useEffect(() => {
+    monetizationApi.plans().then(setPlans).catch(() => setPlans(null));
+  }, []);
 
   const currentTier = useMemo<PlanTier>(() => {
     const tier = subscription?.tier ?? user?.subscription_tier ?? "free";
@@ -159,21 +173,17 @@ export function PremiumClient() {
     }
   };
 
-  const startCheckout = async (plan: "premium" | "premium_plus") => {
-    setBusy(plan);
+  const startCheckout = (plan: "premium" | "premium_plus") => {
     setMessage(null);
-    try {
-      const { url } = await monetizationApi.checkout({ plan });
-      window.location.assign(url);
-    } catch (error: unknown) {
-      const apiError = error as ApiError;
-      setMessage(apiError?.response?.status === 401 ? "Inicia sesion para suscribirte." : apiError?.response?.data?.message ?? "No se pudo abrir checkout.");
-      setBusy(null);
-    }
+    setConfirmPlan(plan);
   };
 
-  const premiumPrice = formatPrice(subscription?.prices?.premium_usd, "$4.99/mes");
-  const plusPrice = formatPrice(subscription?.prices?.premium_plus_usd, "$9.99/mes");
+  const premiumPrice = formatPrice(plans?.premium.price_usd ?? subscription?.prices?.premium_usd);
+  const plusPrice = formatPrice(plans?.premium_plus.price_usd ?? subscription?.prices?.premium_plus_usd);
+  const plusGift = plans?.premium_plus.monthly_reward_coins ?? 0;
+  const benefits = buildBenefits(plusGift);
+  const comparisonRows = buildComparison(plusGift, Boolean(plans?.ai_summaries_available));
+  const faqs = buildFaqs(plusGift);
 
   return (
     <main className="overflow-hidden bg-background">
@@ -186,10 +196,10 @@ export function PremiumClient() {
               CharBook Premium
             </span>
             <h1 className="mt-6 font-serif text-4xl font-bold leading-tight tracking-tight sm:text-5xl lg:text-6xl">
-              Lee mejor, desbloquea mas y apoya historias nuevas.
+              Lee mejor, desbloquea más y apoya historias nuevas.
             </h1>
             <p className="mt-5 max-w-2xl text-base leading-7 text-muted-foreground sm:text-lg">
-              Tres formas claras de leer en CharBook: gratis para explorar, Premium para una experiencia mas comoda y Premium Plus para lectores que siguen series y creadores de cerca.
+              Tres formas claras de leer en CharBook: gratis para explorar, Premium para leer todo lo de pago sin gastar CharCoins y Premium Plus para quien sigue series de cerca.
             </p>
             <div className="mt-7 flex flex-col gap-3 sm:flex-row">
               <Button asChild size="lg">
@@ -212,9 +222,9 @@ export function PremiumClient() {
             <div className="absolute -inset-6 -z-10 rounded-full bg-primary/15 blur-3xl" />
             <PremiumShowcase />
             <div className="grid gap-4 md:grid-cols-3">
-              <MiniPlan title="Gratis" price="$0" items={["Catalogo publico", "Comunidad", "Monedas aparte"]} />
-              <MiniPlan title="Premium" price={premiumPrice} items={["Sin anuncios", "Offline", "Premium Picks"]} active={currentTier === "premium"} />
-              <MiniPlan title="Premium Plus" price={plusPrice} items={["Acceso anticipado", "Catalogo Unlimited", "Mas apoyo"]} active={currentTier === "premium_plus"} highlighted />
+              <MiniPlan title="Gratis" price="US$0" items={["Catálogo gratuito", "Comunidad", "CharCoins aparte"]} />
+              <MiniPlan title="Premium" price={premiumPrice} items={["Sin bloqueos", "Temas exclusivos", "Apoyas autores"]} active={currentTier === "premium"} />
+              <MiniPlan title="Premium Plus" price={plusPrice} items={["Acceso anticipado", "Descargas PDF y EPUB", plusGift > 0 ? `${plusGift} CharCoins al mes` : "Insignia Plus"]} active={currentTier === "premium_plus"} highlighted />
             </div>
           </div>
         </div>
@@ -224,7 +234,7 @@ export function PremiumClient() {
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div>
             <h2 className="font-serif text-3xl font-bold">Elige como quieres leer</h2>
-            <p className="mt-3 max-w-2xl text-muted-foreground">Las monedas se compran aparte. Los planes cambian beneficios de lectura y suscripcion.</p>
+            <p className="mt-3 max-w-2xl text-muted-foreground">Cobro mensual en dólares que se renueva solo. Cancela cuando quieras desde Ajustes → Suscripciones.</p>
           </div>
           <span className="rounded-full border border-border/60 bg-card px-3 py-1 text-sm text-muted-foreground">
             Plan actual: {planLabels[currentTier]}
@@ -234,17 +244,17 @@ export function PremiumClient() {
           <PlanCard
             tier="free"
             title="Gratis"
-            price="$0"
+            price="US$0"
             description="Para descubrir libros, seguir perfiles y participar en la comunidad."
-            features={["Catalogo gratuito", "Biblioteca personal", "Resenas y antologias", "Comunidad de lectores"]}
+            features={["Catálogo gratuito", "Biblioteca personal", "Reseñas y antologías", "Comunidad de lectores"]}
             currentTier={currentTier}
           />
           <PlanCard
             tier="premium"
             title="Premium"
             price={premiumPrice}
-            description="Para leer con menos friccion y beneficios constantes."
-            features={["Lee todo sin pagar, sin anuncios y sin bloqueos", "Recomendaciones inteligentes", "Temas de lectura premium", "Más tipografías de lectura", "Soporte prioritario"]}
+            description="Para leer todo lo de pago sin gastar CharCoins."
+            features={["Todos los capítulos y obras de pago", "No incluye el acceso anticipado", "Temas de lectura exclusivos", "Tipografías de lectura exclusivas", "Una parte se reparte entre los autores que lees"]}
             currentTier={currentTier}
             disabled={currentTier === "premium_plus"}
             onSelect={() => startCheckout("premium")}
@@ -254,8 +264,16 @@ export function PremiumClient() {
             tier="premium_plus"
             title="Premium Plus"
             price={plusPrice}
-            description="Para lectores intensivos que quieren acceso anticipado y mayor apoyo a creadores."
-            features={["Todo lo de Premium", "Audiolibros IA (próximamente)", "Elegir voces IA", "Perfil avanzado con banners", "Acceso anticipado", "Insignia Premium Plus", "Resúmenes de libros y capítulos (próximamente)", "Acceso prioritario a nuevas funciones", "Mayor apoyo a creadores"]}
+            description="Para quien sigue series de cerca y quiere leer antes."
+            features={[
+              "Todo lo de Premium",
+              "Acceso anticipado",
+              "Descargas en PDF y EPUB",
+              ...(plusGift > 0 ? [`${plusGift} CharCoins Reward de regalo al mes`] : []),
+              ...(plans?.ai_summaries_available ? ["Resúmenes con IA de libros y capítulos"] : []),
+              "Perfil avanzado e insignia Premium Plus",
+              "Audiolibros con voz IA (próximamente)",
+            ]}
             currentTier={currentTier}
             highlighted
             onSelect={() => startCheckout("premium_plus")}
@@ -314,29 +332,9 @@ export function PremiumClient() {
 
       <section className="border-y border-border/50 bg-muted/25">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-14 sm:px-6 lg:grid-cols-3">
-          <FeaturePanel icon={Download} title="Lectura offline" copy="Descarga obras compatibles y sigue leyendo sin conexion, con tu progreso sincronizado entre dispositivos." />
-          <FeaturePanel icon={Library} title="Catalogo Unlimited" copy="Premium Plus permite acceso a obras participantes del catalogo unlimited sin convertir cada lectura en una compra individual." />
-          <FeaturePanel icon={HeartHandshake} title="Apoyo a creadores" copy="Las membresias ayudan a sostener mejores herramientas, curaduria y programas que conectan lectores con autores." />
-        </div>
-      </section>
-
-      <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
-        <div className="grid gap-8 lg:grid-cols-[0.8fr_1.2fr]">
-          <div>
-            <h2 className="font-serif text-3xl font-bold">Premium Picks</h2>
-            <p className="mt-3 text-muted-foreground">Una seleccion editorial para descubrir historias sin navegar a ciegas.</p>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {["Biblioteca de medianoche", "Cartas bajo la lluvia", "La ciudad de tinta"].map((title, index) => (
-              <article key={title} className="rounded-lg border border-border/60 bg-card p-4">
-                <div className="aspect-[3/4] rounded-lg border border-primary/20 bg-gradient-to-br from-primary/20 via-background to-blue-500/10 p-4">
-                  <Star className="h-5 w-5 text-primary" />
-                  <h3 className="mt-16 font-serif text-xl font-bold">{title}</h3>
-                  <p className="mt-2 text-xs text-muted-foreground">{index === 0 ? "Seleccion editorial" : "Historia recomendada"}</p>
-                </div>
-              </article>
-            ))}
-          </div>
+          <FeaturePanel icon={Download} title="Descargas Premium Plus" copy="Descarga en PDF o EPUB las obras cuyos autores lo permiten y los clásicos de dominio público. Cada copia es personal y lleva tu marca." />
+          <FeaturePanel icon={Library} title="Obras de pago incluidas" copy="Con Premium o Premium Plus lees los capítulos y obras de pago sin comprarlos uno por uno. Premium no incluye el acceso anticipado." />
+          <FeaturePanel icon={HeartHandshake} title="Apoyo a creadores" copy="Cada mes, una parte de lo que pagan los suscriptores se reparte entre los autores de las obras de pago que leyeron." />
         </div>
       </section>
 
@@ -361,12 +359,12 @@ export function PremiumClient() {
         <div className="plus-border-gradient relative overflow-hidden rounded-lg p-6 sm:p-8">
           <div className="pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full bg-primary/15 blur-3xl" />
           <h2 className="font-serif text-3xl font-bold">Empieza tu experiencia Premium hoy</h2>
-          <p className="mt-3 max-w-2xl text-muted-foreground">Mas lectura, mas beneficios y mas apoyo para los creadores que amas.</p>
+          <p className="mt-3 max-w-2xl text-muted-foreground">Más lectura y más apoyo para los creadores que lees.</p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             {currentTier !== "free" ? (
               hasBillingSubscription ? (
                 <Button size="lg" onClick={openBillingPortal} disabled={busy !== null}>
-                  Gestionar mi membresia
+                  Gestionar mi membresía
                 </Button>
               ) : (
                 <Button asChild size="lg">
@@ -384,6 +382,7 @@ export function PremiumClient() {
           </div>
         </div>
       </section>
+      <SubscribeConfirm key={confirmPlan ?? "none"} plan={confirmPlan} onClose={() => setConfirmPlan(null)} />
     </main>
   );
 }
@@ -394,7 +393,7 @@ function PremiumShowcase() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold">Biblioteca Premium</p>
-          <p className="text-xs text-muted-foreground">Picks, acceso anticipado y lectura sin anuncios.</p>
+          <p className="text-xs text-muted-foreground">Obras de pago, acceso anticipado y descargas.</p>
         </div>
         <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
           <BookOpen className="h-5 w-5" />
@@ -403,19 +402,19 @@ function PremiumShowcase() {
       <div className="mt-5 grid grid-cols-[1.1fr_0.9fr] gap-4">
         <div className="relative min-h-[220px] rounded-lg border border-border/60 bg-background p-4">
           <div className="absolute bottom-4 left-4 h-36 w-24 rotate-[-6deg] rounded-md border border-primary/30 bg-gradient-to-br from-primary/35 via-background to-sky-500/20 p-3 shadow-xl">
-            <Star className="h-4 w-4 text-primary" />
-            <p className="mt-14 font-serif text-lg font-bold leading-tight">Premium Picks</p>
+            <BookOpen className="h-4 w-4 text-primary" />
+            <p className="mt-14 font-serif text-lg font-bold leading-tight">Obra de pago</p>
           </div>
           <div className="absolute bottom-4 left-24 h-40 w-28 rotate-[5deg] rounded-md border border-primary/30 bg-gradient-to-br from-amber-500/25 via-card to-purple-500/20 p-3 shadow-xl">
             <Sparkles className="h-4 w-4 text-primary" />
             <p className="mt-16 font-serif text-lg font-bold leading-tight">Capitulo Plus</p>
           </div>
           <div className="absolute right-4 top-4 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs text-primary">
-            Sin anuncios
+            Sin bloqueos
           </div>
         </div>
         <div className="grid content-between gap-3">
-          {["Offline", "Acceso anticipado", "Apoya autores"].map((item) => (
+          {["Descargas PDF", "Acceso anticipado", "Apoya autores"].map((item) => (
             <div key={item} className="rounded-lg border border-border/60 bg-background px-4 py-3 text-sm font-medium">
               {item}
             </div>
@@ -503,7 +502,7 @@ function PlanCard({
         {highlighted && <Sparkles className="animate-premium-float h-5 w-5 shrink-0 text-primary" />}
       </div>
       <p className="mt-6 font-serif text-3xl font-bold">{price}</p>
-      <p className="mt-1 text-xs text-muted-foreground">Facturacion y precios reales desde configuracion.</p>
+      {tier !== "free" && <p className="mt-1 text-xs text-muted-foreground">Se renueva cada mes. Cancela cuando quieras.</p>}
       <div className="mt-6 flex-1 space-y-3">
         {features.map((feature) => (
           <p key={feature} className="flex gap-3 text-sm leading-6">
@@ -522,7 +521,7 @@ function PlanCard({
           onClick={onSelect}
           variant={highlighted ? "default" : "outline"}
         >
-          {isCurrent ? "Plan actual" : isIncluded ? "Incluido en Plus" : busy ? "Abriendo checkout..." : isPlus ? "Mejorar a Plus" : `Elegir ${title}`}
+          {isCurrent ? "Plan actual" : isIncluded ? "Incluido en Plus" : busy ? "Abriendo el pago…" : isPlus ? "Mejorar a Plus" : `Elegir ${title}`}
           {highlighted && !isCurrent && !busy && <ArrowRight className="ml-2 h-4 w-4" />}
         </Button>
       )}

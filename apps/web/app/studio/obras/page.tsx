@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BookCover } from "@/components/book/book-cover";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -224,11 +225,8 @@ function WorkListItem({ work }: { work: MyWork }) {
         href={`/studio/obras/${work.id}/editar`}
         className="flex items-center gap-3 min-w-0"
       >
-        <div className="h-14 w-10 shrink-0 overflow-hidden rounded border border-border/60 bg-muted">
-          {work.cover && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={work.cover} alt="" className="h-full w-full object-cover" />
-          )}
+        <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded border border-border/60 bg-muted">
+          <BookCover src={work.cover} title={work.title} alt="" sizes="40px" unoptimized compact className="object-cover" />
         </div>
         <div className="min-w-0 flex-1">
           <p className="line-clamp-1 text-sm font-medium hover:text-primary">

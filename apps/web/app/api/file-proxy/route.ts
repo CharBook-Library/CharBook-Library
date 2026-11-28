@@ -1,5 +1,5 @@
 import { type NextRequest } from "next/server";
-import { isAllowedFileTarget } from "@/lib/server/file-proxy-policy";
+import { allowsPrivateFileDestination, isAllowedFileTarget, needsReaderSession } from "@/lib/server/file-proxy-policy";
 
 /**
  * Same-origin byte proxy used by PDF.js. The Laravel API remains responsible
@@ -23,10 +23,21 @@ export async function GET(req: NextRequest) {
   }
 
   const range = req.headers.get("range");
+  const upstreamHeaders: Record<string, string> = range ? { Range: range } : {};
+  if (needsReaderSession(target, API_URL)) {
+    if (!allowsPrivateFileDestination(req.headers.get("sec-fetch-dest"))) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const token = req.cookies.get("charbook_token")?.value;
+    if (!token) return new Response("Unauthorized", { status: 401 });
+    upstreamHeaders.Authorization = `Bearer ${token}`;
+    upstreamHeaders.Accept = "application/json";
+  }
+
   let upstream: Response;
   try {
     upstream = await fetch(target.toString(), {
-      headers: range ? { Range: range } : {},
+      headers: upstreamHeaders,
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(65_000),

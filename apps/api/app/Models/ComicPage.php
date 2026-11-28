@@ -4,7 +4,6 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Storage;
 
 class ComicPage extends Model
 {
@@ -33,8 +32,8 @@ class ComicPage extends Model
 
     public function getImageLinkAttribute(): ?string
     {
-        if ($this->image_url) return $this->image_url;
-        if ($this->image_path) return Storage::disk('public')->url($this->image_path);
-        return null;
+        // A model accessor has no authorized viewer context. Prefer the private
+        // image_path by returning no URL whenever one exists.
+        return $this->image_path ? null : ($this->image_url ?: null);
     }
 }

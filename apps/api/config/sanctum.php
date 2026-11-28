@@ -5,6 +5,29 @@ use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Laravel\Sanctum\Http\Middleware\AuthenticateSession;
 use Laravel\Sanctum\Sanctum;
 
+/*
+| Tope global de vida de los tokens, en minutos. FAIL-CLOSED: cualquier valor
+| mal configurado (vacío, espacios, texto, 0, negativo, decimal, booleano o por
+| encima del máximo) cae a 43200 (30 días). NUNCA a 0/null, porque el guard de
+| Sanctum interpreta 0 como "sin expiración" y reabriría los tokens perpetuos.
+|
+| Se resuelve aquí, con un valor ESCALAR (no un closure), para seguir siendo
+| compatible con `php artisan config:cache`.
+*/
+$sanctumExpirationDefault = 43200; // 30 días
+$sanctumExpirationRaw = env('SANCTUM_EXPIRATION_MINUTES', $sanctumExpirationDefault);
+// Rechaza booleanos y tipos no escalares; recorta solo si es string.
+$sanctumExpirationClean = is_bool($sanctumExpirationRaw) || ! is_scalar($sanctumExpirationRaw)
+    ? false
+    : filter_var(
+        is_string($sanctumExpirationRaw) ? trim($sanctumExpirationRaw) : $sanctumExpirationRaw,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1, 'max_range' => $sanctumExpirationDefault]],
+    );
+$sanctumExpiration = $sanctumExpirationClean === false
+    ? $sanctumExpirationDefault
+    : $sanctumExpirationClean;
+
 return [
 
     /*
@@ -48,9 +71,17 @@ return [
     | considered expired. This will override any values set in the token's
     | "expires_at" attribute, but first-party sessions are not affected.
     |
+    | 43200 minutos = 30 días. Es un TOPE MÁXIMO de respaldo: el guard de Sanctum
+    | rechaza un token si su `expires_at` explícito ya venció O si han pasado más
+    | de estos minutos desde `created_at`. Las expiraciones explícitas más cortas
+    | (login 8h, etc.) siguen mandando; esto solo garantiza que una llamada
+    | accidental a createToken() SIN expiresAt no cree una credencial perpetua.
+    |
+    | El valor se normaliza arriba (fail-closed): siempre un entero 1..43200.
+    |
     */
 
-    'expiration' => null,
+    'expiration' => $sanctumExpiration,
 
     /*
     |--------------------------------------------------------------------------

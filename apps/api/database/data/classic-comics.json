@@ -1,0 +1,87 @@
+[
+  {
+    "key": "commons:max-und-moritz-1865",
+    "title": "Max y Moritz",
+    "subtitle": "Max und Moritz · edición original en alemán (1865)",
+    "authors": [
+      {
+        "name": "Wilhelm Busch",
+        "birth_year": 1832,
+        "death_year": 1908
+      }
+    ],
+    "year": 1865,
+    "language": "de",
+    "categories": [
+      "clasicos",
+      "infantil"
+    ],
+    "featured": true,
+    "description": "Las siete travesuras de Max y Moritz, dos niños que hacen la vida imposible a todo su pueblo hasta recibir su merecido. La historieta en verso de Wilhelm Busch es una de las grandes antecesoras del cómic moderno. Escaneo de la primera edición, en alemán.",
+    "episodes": [
+      {
+        "title": "Max und Moritz",
+        "category": "Max_und_Moritz_(1865)",
+        "match": "^File:Max und Moritz \\(Busch\\) \\d{3}\\.png$",
+        "width": 1280
+      }
+    ]
+  },
+  {
+    "key": "commons:histoire-de-mr-vieux-bois",
+    "title": "Historia del señor Vieux Bois",
+    "subtitle": "Histoire de Mr Vieux Bois · edición original en francés",
+    "authors": [
+      {
+        "name": "Rodolphe Töpffer",
+        "birth_year": 1799,
+        "death_year": 1846
+      }
+    ],
+    "year": 1837,
+    "language": "fr",
+    "categories": [
+      "clasicos",
+      "ficcion",
+      "romance"
+    ],
+    "featured": true,
+    "description": "El enamorado señor Vieux Bois intenta una y otra vez conquistar a su amada entre desventuras absurdas. Rodolphe Töpffer, considerado el padre de la historieta, la dibujó con viñetas y texto al pie. Escaneo de la edición original, en francés.",
+    "episodes": [
+      {
+        "title": "Histoire de Mr Vieux Bois",
+        "category": "Histoire_de_Mr_Vieux_Bois",
+        "match": "bpt6k9117448q \\(\\d+ of 96\\)\\.jpg$",
+        "width": 1920
+      }
+    ]
+  },
+  {
+    "key": "commons:histoire-de-monsieur-crepin",
+    "title": "Historia del señor Crépin",
+    "subtitle": "Histoire de M. Crépin · edición original en francés",
+    "authors": [
+      {
+        "name": "Rodolphe Töpffer",
+        "birth_year": 1799,
+        "death_year": 1846
+      }
+    ],
+    "year": 1837,
+    "language": "fr",
+    "categories": [
+      "clasicos",
+      "ficcion"
+    ],
+    "featured": false,
+    "description": "El señor Crépin busca el maestro ideal para sus hijos y desfilan por su casa preceptores a cual más disparatado. Sátira de la educación de su época, dibujada por Rodolphe Töpffer, el padre de la historieta. Escaneo de la edición original, en francés.",
+    "episodes": [
+      {
+        "title": "Histoire de M. Crépin",
+        "category": "Histoire_de_monsieur_Crépin",
+        "match": "bpt6k91174494 \\(\\d+ of 93\\)\\.jpg$",
+        "width": 1920
+      }
+    ]
+  }
+]

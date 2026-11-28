@@ -68,6 +68,8 @@ const LIMITS = {
 } as const;
 const MAX_TAGS = 10;
 const MAX_SEO_KEYWORDS = 20;
+const COVER_MIN_WIDTH = 1080;
+const COVER_MIN_HEIGHT = 1620;
 
 export default function NewWorkWizardPage() {
   const router = useRouter();
@@ -87,7 +89,6 @@ export default function NewWorkWizardPage() {
   const [ageRating, setAgeRating] = useState<AgeRating>("all");
   const [tags, setTags] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState("");
-  const [squareCover, setSquareCover] = useState<string | null>(null);
   const [verticalCover, setVerticalCover] = useState<string | null>(null);
   const [copyright, setCopyright] = useState(
     user?.name ? `© ${new Date().getFullYear()} ${user.name}` : ""
@@ -128,14 +129,13 @@ export default function NewWorkWizardPage() {
     if (touched.copyright && copyright.trim().length < 4) e.copyright = "Indica el titular.";
     if (touched.confirmOriginal && !confirmOriginal)
       e.confirmOriginal = "Confirma que la obra es original.";
-    if (touched.squareCover && !squareCover) e.squareCover = "Sube la portada cuadrada.";
-    if (touched.verticalCover && !verticalCover) e.verticalCover = "Sube la portada vertical.";
+    if (touched.verticalCover && !verticalCover) e.verticalCover = "Sube la portada.";
     if (touched.allowDownload && allowDownload === null)
       e.allowDownload = "Indica si tu obra se puede descargar.";
     return e;
   }, [
     touched, title, description, workFormat, parentCategoryId, subCategoryId,
-    copyright, confirmOriginal, squareCover, verticalCover, allowDownload,
+    copyright, confirmOriginal, verticalCover, allowDownload,
   ]);
 
   const step1Valid =
@@ -146,7 +146,6 @@ export default function NewWorkWizardPage() {
     !!workFormat &&
     !!parentCategoryId &&
     !!language &&
-    !!squareCover &&
     !!verticalCover &&
     copyright.trim().length >= 4 &&
     confirmOriginal &&
@@ -189,7 +188,7 @@ export default function NewWorkWizardPage() {
         copyright_holder: copyright.trim(),
         is_original: confirmOriginal,
         allow_download: allowDownload ?? false,
-        cover_url: verticalCover ?? squareCover ?? null,
+        cover_url: verticalCover ?? null,
         publish_now: false,
       } as any);
     },
@@ -237,7 +236,7 @@ export default function NewWorkWizardPage() {
         copyright_holder: copyright.trim(),
         is_original: confirmOriginal,
         allow_download: allowDownload ?? false,
-        cover_url: verticalCover ?? squareCover ?? null,
+        cover_url: verticalCover ?? null,
         comments_mode: commentsMode,
         ratings_enabled: ratingsEnabled,
         seo_title: seoTitle.trim() || null,
@@ -275,7 +274,6 @@ export default function NewWorkWizardPage() {
       subCategoryId: true,
       copyright: true,
       confirmOriginal: true,
-      squareCover: true,
       verticalCover: true,
       allowDownload: true,
     });
@@ -388,7 +386,6 @@ export default function NewWorkWizardPage() {
             ageRating={ageRating} setAgeRating={setAgeRating}
             tags={tags} setTags={setTags}
             tagDraft={tagDraft} setTagDraft={setTagDraft} addTag={addTag}
-            squareCover={squareCover} setSquareCover={setSquareCover}
             verticalCover={verticalCover} setVerticalCover={setVerticalCover}
             copyright={copyright} setCopyright={setCopyright}
             confirmOriginal={confirmOriginal} setConfirmOriginal={setConfirmOriginal}
@@ -425,7 +422,7 @@ export default function NewWorkWizardPage() {
           <Step4Preview
             previewViewport={previewViewport}
             setPreviewViewport={setPreviewViewport}
-            data={{ title, description, squareCover, verticalCover, tags, ageRating }}
+            data={{ title, description, verticalCover, tags, ageRating }}
           />
         )}
 
@@ -479,7 +476,7 @@ function Step1Basic({
   language, setLanguage,
   ageRating, setAgeRating,
   tags, setTags, tagDraft, setTagDraft, addTag,
-  squareCover, setSquareCover, verticalCover, setVerticalCover,
+  verticalCover, setVerticalCover,
   copyright, setCopyright,
   confirmOriginal, setConfirmOriginal,
   allowDownload, setAllowDownload,
@@ -610,16 +607,16 @@ function Step1Basic({
       </FormSection>
 
       <FormSection
-        title="Portadas"
-        description="Sube las dos versiones de tu portada."
+        title="Portada"
+        description="Vertical en proporción 2:3. Es la misma en la web y en la app."
         action={<CoverHelpButton />}
       >
         <div className="flex flex-wrap items-start gap-5">
           <CoverDropzone
             label="Vertical"
             aspectRatio="portrait"
-            minWidth={1080}
-            minHeight={1920}
+            minWidth={COVER_MIN_WIDTH}
+            minHeight={COVER_MIN_HEIGHT}
             value={verticalCover}
             onChange={(v) => {
               setVerticalCover(v);
@@ -627,23 +624,15 @@ function Step1Basic({
             }}
             compact
           />
-          <CoverDropzone
-            label="Cuadrada"
-            aspectRatio="square"
-            minWidth={1080}
-            minHeight={1080}
-            value={squareCover}
-            onChange={(v) => {
-              setSquareCover(v);
-              setTouched((t: any) => ({ ...t, squareCover: true }));
-            }}
-            compact
-          />
+          <p className="max-w-[16rem] text-[11px] leading-relaxed text-muted-foreground">
+            Recomendado: 1600 × 2400 px. Deja el título y los detalles importantes lejos de los bordes:
+            en el teléfono la portada se ve pequeña.
+          </p>
         </div>
-        {(errors.squareCover || errors.verticalCover) && (
+        {errors.verticalCover && (
           <p className="mt-2 flex items-center gap-1 text-[11px] text-destructive">
             <AlertCircle className="h-3 w-3" />
-            Ambas portadas son obligatorias con las dimensiones mínimas.
+            La portada es obligatoria y debe medir al menos {COVER_MIN_WIDTH} × {COVER_MIN_HEIGHT} px.
           </p>
         )}
       </FormSection>
@@ -688,11 +677,11 @@ function Step1Basic({
 
       <FormSection
         title="Descargas"
-        description="Decide si los lectores pueden descargar tu obra en un solo archivo (EPUB). Esta elección es obligatoria."
+        description="Decide si los miembros Premium Plus pueden descargar tu obra en PDF o EPUB. Cada copia lleva una marca personal con la cuenta que la descargó. Esta elección es obligatoria."
       >
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {[
-            { val: true, label: "Permitir descarga", desc: "Los lectores podrán bajar los capítulos a los que tengan acceso." },
+            { val: true, label: "Permitir descarga", desc: "Los miembros Premium Plus podrán descargar los capítulos publicados." },
             { val: false, label: "No permitir", desc: "Tu obra solo se podrá leer dentro de la plataforma." },
           ].map((opt) => {
             const active = allowDownload === opt.val;

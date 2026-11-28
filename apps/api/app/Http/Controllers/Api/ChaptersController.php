@@ -8,14 +8,18 @@ use App\Models\Chapter;
 use App\Models\Notification;
 use App\Models\User;
 use App\Services\FileGuard;
+use App\Services\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 
 class ChaptersController extends Controller
 {
+    public function __construct(private readonly MediaStorage $mediaStorage) {}
+
     /** GET /api/me/works/{work}/chapters */
     public function index(Request $request, Book $work): JsonResponse
     {
@@ -24,7 +28,7 @@ class ChaptersController extends Controller
         $chapters = $work->chapters()->get();
 
         return response()->json([
-            'data' => $chapters->map(fn ($c) => $this->serialize($c)),
+            'data' => $chapters->map(fn ($c) => $this->serialize($c, $request->user())),
         ]);
     }
 
@@ -54,7 +58,7 @@ class ChaptersController extends Controller
             'number' => $number,
         ]);
 
-        return response()->json(['data' => $this->serialize($chapter)], 201);
+        return response()->json(['data' => $this->serialize($chapter, $request->user())], 201);
     }
 
     /** PATCH /api/me/chapters/{chapter} */
@@ -79,7 +83,7 @@ class ChaptersController extends Controller
             $this->notifyChapterPublished($chapter);
         }
 
-        return response()->json(['data' => $this->serialize($chapter->fresh())]);
+        return response()->json(['data' => $this->serialize($chapter->fresh(), $request->user())]);
     }
 
     /**
@@ -140,9 +144,12 @@ class ChaptersController extends Controller
     {
         $this->assertChapterOwnership($chapter, $request->user());
 
-        // Borrar archivo asociado si está en storage local
+        // Retirar archivos después de eliminar el capítulo de la vista activa.
         if ($chapter->file_path) {
-            Storage::disk('public')->delete($chapter->file_path);
+            $this->mediaStorage->deletePrivate($chapter->file_path);
+        }
+        if ($chapter->cover_path) {
+            $this->mediaStorage->deleteCover($chapter->cover_path);
         }
 
         $chapter->delete();
@@ -168,7 +175,7 @@ class ChaptersController extends Controller
             'is_published' => false,
         ]);
 
-        return response()->json(['data' => $this->serialize($copy)], 201);
+        return response()->json(['data' => $this->serialize($copy, $request->user())], 201);
     }
 
     /**
@@ -216,21 +223,25 @@ class ChaptersController extends Controller
         // Lanza 422 si el archivo es peligroso o renombrado.
         $ext = app(FileGuard::class)->validateWork($file, 'file', $request->user());
 
-        // Borrar archivo previo
-        if ($chapter->file_path) {
-            Storage::disk('public')->delete($chapter->file_path);
-        }
-
         // Nombre SIEMPRE aleatorio + extensión canónica (nunca el nombre del cliente).
         $filename = 'chapters/' . Str::random(40) . '.' . $ext;
-        $file->storeAs('', $filename, 'public');
+        $previousPath = $chapter->file_path;
+        $disk = $this->mediaStorage->storeUploaded($file, $filename);
 
-        $chapter->update([
-            'file_path' => $filename,
-            'file_url' => Storage::disk('public')->url($filename),
-            'file_type' => $ext,
-            'file_size' => $file->getSize(),
-        ]);
+        try {
+            $chapter->update([
+                'file_path' => $filename,
+                'file_url' => $disk === 'public' ? Storage::disk('public')->url($filename) : null,
+                'file_type' => $ext,
+                'file_size' => $file->getSize(),
+            ]);
+        } catch (\Throwable $e) {
+            $this->mediaStorage->deletePrivate($filename);
+            throw $e;
+        }
+        if ($previousPath && $previousPath !== $filename) {
+            $this->mediaStorage->deletePrivate($previousPath);
+        }
 
         // Si la obra YA está publicada, publicar también este capítulo: subir un
         // archivo a una serie publicada es señal de que el capítulo está listo
@@ -240,7 +251,7 @@ class ChaptersController extends Controller
             $this->notifyChapterPublished($chapter->fresh());
         }
 
-        return response()->json(['data' => $this->serialize($chapter->fresh())]);
+        return response()->json(['data' => $this->serialize($chapter->fresh(), $request->user())]);
     }
 
     /** POST /api/me/chapters/{chapter}/cover (portada/miniatura del episodio). */
@@ -260,19 +271,21 @@ class ChaptersController extends Controller
             FileGuard::COVER_MAX_DIM,
         );
 
-        if ($chapter->cover_path) {
-            Storage::disk('public')->delete($chapter->cover_path);
-        }
-
         $filename = 'chapter-covers/' . Str::random(40) . '.' . $ext;
-        $request->file('cover')->storeAs('', $filename, 'public');
+        $previousPath = $chapter->cover_path;
+        $this->mediaStorage->storeUploaded($request->file('cover'), $filename, cover: true);
+        $coverUrl = $this->mediaStorage->coverUrl($filename);
+        abort_unless($coverUrl, 503, 'No se pudo publicar la portada en el almacenamiento de medios.');
 
         $chapter->update([
             'cover_path' => $filename,
-            'cover_url' => Storage::disk('public')->url($filename),
+            'cover_url' => $coverUrl,
         ]);
+        if ($previousPath && $previousPath !== $filename) {
+            $this->mediaStorage->deleteCover($previousPath);
+        }
 
-        return response()->json(['data' => $this->serialize($chapter->fresh())]);
+        return response()->json(['data' => $this->serialize($chapter->fresh(), $request->user())]);
     }
 
     private function assertOwnership(Book $work, $user): void
@@ -295,7 +308,7 @@ class ChaptersController extends Controller
         }
     }
 
-    private function serialize(Chapter $c): array
+    private function serialize(Chapter $c, ?User $viewer): array
     {
         return [
             'id' => $c->id,
@@ -309,12 +322,36 @@ class ChaptersController extends Controller
             'is_published' => (bool) $c->is_published,
             'coin_price' => (int) $c->coin_price,
             'early_access_until' => $c->early_access_until?->toIso8601String(),
-            'file_url' => $c->file_link,
+            'file_url' => $this->chapterFileUrl($c, $viewer),
             'file_type' => $c->file_type,
             'file_size' => $c->file_size ? (int) $c->file_size : null,
             'cover_url' => $c->cover_link,
             'created_at' => $c->created_at?->toIso8601String(),
             'updated_at' => $c->updated_at?->toIso8601String(),
         ];
+    }
+
+    private function chapterFileUrl(Chapter $chapter, ?User $viewer): ?string
+    {
+        if ($chapter->file_path) {
+            return URL::temporarySignedRoute(
+                'chapters.file-proxy',
+                now()->addMinutes(5),
+                ['chapter' => $chapter->id, 'viewer' => $viewer?->id ?? 0],
+            );
+        }
+
+        $url = $chapter->file_url;
+        if (! $url || str_starts_with($url, '/storage/')) {
+            return null;
+        }
+
+        $host = parse_url($url, PHP_URL_HOST);
+        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+        if ($host && $appHost && strcasecmp($host, $appHost) === 0) {
+            return null;
+        }
+
+        return $url;
     }
 }

@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Book;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateBookRequest extends FormRequest
@@ -33,7 +35,21 @@ class UpdateBookRequest extends FormRequest
             'category_ids.*' => ['exists:categories,id'],
             'is_published' => ['nullable', 'boolean'],
             'is_featured' => ['nullable', 'boolean'],
+            'allow_download' => ['nullable', 'boolean'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator) {
+            $book = $this->route('book');
+            if (! $book instanceof Book || $book->creator_id === null || $book->allow_download) {
+                return;
+            }
+            if ($this->boolean('allow_download') && (int) $book->creator_id !== (int) $this->user()?->id) {
+                $validator->errors()->add('allow_download', 'Solo el creador de la obra puede permitir que se descargue.');
+            }
+        });
     }
 
     protected function prepareForValidation(): void
@@ -43,6 +59,9 @@ class UpdateBookRequest extends FormRequest
         }
         if ($this->has('is_featured')) {
             $this->merge(['is_featured' => $this->boolean('is_featured')]);
+        }
+        if ($this->has('allow_download')) {
+            $this->merge(['allow_download' => $this->boolean('allow_download')]);
         }
         if (is_string($this->category_ids)) {
             $decoded = json_decode($this->category_ids, true);

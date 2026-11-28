@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  Sun, Moon, Monitor, Type, Globe, Bell, ShieldAlert, Music, Loader2, Save,
+  Sun, Moon, Monitor, Type, Globe, Bell, ShieldAlert, Loader2, Save,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,6 @@ export default function PreferenciasPage() {
   const [emailFreq, setEmailFreq] = useState(initial.email_frequency ?? "realtime");
   const [push, setPush] = useState<boolean>(initial.push_notifications ?? true);
   const [filter, setFilter] = useState(initial.content_filter ?? "standard");
-  const [autoplay, setAutoplay] = useState<boolean>(initial.autoplay_audio ?? false);
 
   // Aplica el tema inmediatamente al body
   useEffect(() => {
@@ -64,7 +63,7 @@ export default function PreferenciasPage() {
     mutationFn: () => accountApi.updatePreferences({
       theme, reading_font: font, reading_size: size,
       email_frequency: emailFreq, push_notifications: push,
-      content_filter: filter, autoplay_audio: autoplay,
+      content_filter: filter,
     }),
     onSuccess: () => toast.success("Preferencias guardadas."),
     onError: () => toast.error("No se pudieron guardar."),
@@ -153,10 +152,6 @@ export default function PreferenciasPage() {
             </button>
           ))}
         </div>
-      </SectionCard>
-
-      <SectionCard icon={Music} title="Audio" desc="Comportamiento de audiolibros y previews.">
-        <SwitchRow label="Reproducción automática" desc="Inicia el audio cuando se abre un libro." checked={autoplay} onChange={setAutoplay} />
       </SectionCard>
 
       <div className="sticky bottom-4 z-10">

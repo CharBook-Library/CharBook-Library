@@ -15,7 +15,7 @@ import { PlusBadge } from "@/components/premium/plus-badge";
 import { PROFILE_BANNER_IMAGE, type ProfileBanner } from "@/lib/profile-banners";
 import { CreatorWidgets } from "@/components/creator/creator-widgets";
 import { ProfileTabs } from "@/components/profile/profile-tabs";
-import { api } from "@/lib/api";
+import { api, isApiNotFound } from "@/lib/api";
 import type { PublicProfile } from "@/lib/types";
 
 interface PageProps {
@@ -32,8 +32,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
         data.bio?.slice(0, 160) ??
         `El Atelier de lectura de ${data.name} en CharBook Library.`,
     };
-  } catch {
-    return { title: "Lector no encontrado" };
+  } catch (error) {
+    if (isApiNotFound(error)) return { title: "Lector no encontrado" };
+    throw error;
   }
 }
 
@@ -54,8 +55,9 @@ export default async function ProfilePage({ params }: PageProps) {
     const res = await api.profiles.get(username);
     profile = res.data;
     isPrivate = res.meta?.is_private ?? false;
-  } catch {
-    notFound();
+  } catch (error) {
+    if (isApiNotFound(error)) notFound();
+    throw error;
   }
 
   return (

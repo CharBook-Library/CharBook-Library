@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { StudioSidebar } from "@/components/studio/studio-sidebar";
 
 export const metadata: Metadata = {
-  title: "Studio · CharBook",
+  title: "Studio",
+  robots: { index: false, follow: false },
 };
 
 export default function StudioLayout({ children }: { children: React.ReactNode }) {

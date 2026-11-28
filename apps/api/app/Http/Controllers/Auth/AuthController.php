@@ -5,13 +5,16 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Notifications\PasswordResetCodeNotification;
-use App\Notifications\VerifyEmailCodeNotification;
+use App\Services\Account\EmailVerificationChallenge;
+use App\Services\AccountStatusService;
+use App\Services\Legal\LegalConsentService;
+use App\Services\TwoFactorChallengeService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\Validation\ValidationException;
 
@@ -21,24 +24,48 @@ use Illuminate\Validation\ValidationException;
  */
 class AuthController extends Controller
 {
+    public function __construct(
+        private readonly AccountStatusService $accountStatus,
+        private readonly TwoFactorChallengeService $twoFactorChallenges,
+    ) {}
+
     /** POST /api/auth/register */
-    public function register(Request $request): JsonResponse
+    public function register(Request $request, EmailVerificationChallenge $emailVerification, LegalConsentService $consents): JsonResponse
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80', 'min:2'],
             'username' => ['nullable', 'string', 'max:30', 'regex:/^[a-z0-9_]+$/i', 'unique:users,username'],
             'email' => ['required', 'email', 'max:120', 'unique:users,email'],
             'password' => ['required', 'confirmed', PasswordRule::min(8)->letters()->numbers()],
+            'accept_terms' => ['accepted'],
+            'acknowledge_privacy' => ['accepted'],
+            'confirm_age' => ['sometimes', 'boolean'],
+            'consent_source' => ['nullable', 'string', 'in:web.register,mobile.register'],
+        ], [
+            'accept_terms.accepted' => 'Para crear tu cuenta acepta los Términos y Condiciones.',
+            'acknowledge_privacy.accepted' => 'Para crear tu cuenta confirma que leíste el Aviso de Privacidad.',
         ]);
 
-        $user = User::create([
-            'name' => $data['name'],
-            'email' => $data['email'],
-            'password' => Hash::make($data['password']),
-            'username' => $data['username']
-                ?? User::generateUniqueUsername(explode('@', $data['email'])[0]),
-            'is_public_profile' => true,
-        ]);
+        $user = DB::transaction(function () use ($data, $request, $consents): User {
+            $user = User::create([
+                'name' => $data['name'],
+                'email' => $data['email'],
+                'password' => Hash::make($data['password']),
+                'username' => $data['username']
+                    ?? User::generateUniqueUsername(explode('@', $data['email'])[0]),
+                'is_public_profile' => true,
+            ]);
+
+            $consents->acceptForUser(
+                $user,
+                ['terms', 'privacy'],
+                $request,
+                $data['consent_source'] ?? 'api.register',
+                ageConfirmed: (bool) ($data['confirm_age'] ?? false),
+            );
+
+            return $user;
+        });
 
         // Asigna rol "reader" por defecto si existe
         if (\Spatie\Permission\Models\Role::where('name', 'reader')->exists()) {
@@ -46,9 +73,12 @@ class AuthController extends Controller
         }
 
         // Mandar email de verificación con código
-        $this->sendEmailVerificationCode($user);
+        try {
+            $emailVerification->send($user);
+        } catch (ValidationException) {
+        }
 
-        $token = $user->createToken('charbook-web')->plainTextToken;
+        $token = $user->createToken('charbook-web', expiresAt: now()->addHours(8))->plainTextToken;
 
         return response()->json([
             'data' => $this->serializeUser($user),
@@ -69,21 +99,24 @@ class AuthController extends Controller
         $user = User::where('email', $data['email'])->first();
 
         if (! $user || ! $user->password || ! Hash::check($data['password'], $user->password)) {
+            // Alimenta el detector de seguridad (ráfaga de logins fallidos).
+            \App\Services\Alerts\AlertCenter::recordFailedLogin();
             throw ValidationException::withMessages([
                 'email' => ['Credenciales inválidas.'],
             ]);
         }
 
+        if ($blocked = $this->accountStatus->blockedResponse($user)) {
+            return $blocked;
+        }
+
         // Si el user tiene 2FA activo, devolvemos challenge en vez de token
         if ($user->two_factor_enabled) {
-            $challenge = Str::random(40);
-            cache()->put("2fa_challenge:{$challenge}", $user->id, now()->addMinutes(10));
+            $tokenExpiresAt = $data['remember'] ?? false
+                ? now()->addDays(30)
+                : now()->addHours(8);
 
-            return response()->json([
-                'two_factor_required' => true,
-                'challenge' => $challenge,
-                'methods' => $user->two_factor_methods ?? ['email'],
-            ]);
+            return response()->json($this->twoFactorChallenges->create($user, $tokenExpiresAt));
         }
 
         $token = $user->createToken('charbook-web', expiresAt: $data['remember'] ?? false
@@ -121,12 +154,11 @@ class AuthController extends Controller
         $code = (string) random_int(100000, 999999);
         cache()->put("pwd_reset:{$user->id}", Hash::make($code), now()->addMinutes(20));
 
-        $devCode = $this->dispatchCode($user, new PasswordResetCodeNotification($code), $code, 'reset');
+        $this->dispatchCode($user, new PasswordResetCodeNotification($code), 'reset');
 
         $payload = [
             'message' => 'Si la cuenta existe, recibirás un correo con instrucciones.',
         ];
-        if ($devCode) $payload['dev_code'] = $devCode;
         return response()->json($payload);
     }
 
@@ -134,15 +166,15 @@ class AuthController extends Controller
     public function resetPassword(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'email' => ['required', 'email', 'exists:users,email'],
+            'email' => ['required', 'email'],
             'code' => ['required', 'string', 'size:6'],
             'password' => ['required', 'confirmed', PasswordRule::min(8)->letters()->numbers()],
         ]);
 
-        $user = User::where('email', $data['email'])->firstOrFail();
-        $stored = cache()->get("pwd_reset:{$user->id}");
+        $user = User::where('email', $data['email'])->first();
+        $stored = $user ? cache()->get("pwd_reset:{$user->id}") : null;
 
-        if (! $stored || ! Hash::check($data['code'], $stored)) {
+        if (! $user || ! $stored || ! Hash::check($data['code'], $stored)) {
             throw ValidationException::withMessages([
                 'code' => ['Código incorrecto o expirado.'],
             ]);
@@ -156,62 +188,59 @@ class AuthController extends Controller
         return response()->json(['message' => 'Contraseña actualizada. Inicia sesión.']);
     }
 
+    /** GET /api/auth/email/verification */
+    public function emailVerificationStatus(Request $request, EmailVerificationChallenge $emailVerification): JsonResponse
+    {
+        return response()->json($emailVerification->status($request->user()));
+    }
+
     /** POST /api/auth/email/send-verification */
-    public function sendEmailVerification(Request $request): JsonResponse
+    public function sendEmailVerification(Request $request, EmailVerificationChallenge $emailVerification): JsonResponse
     {
         $user = $request->user();
         if ($user->email_verified_at) {
-            return response()->json(['message' => 'Tu correo ya está verificado.']);
+            return response()->json(['message' => 'Tu correo ya está verificado.'] + $emailVerification->status($user));
         }
-        $devCode = $this->sendEmailVerificationCode($user);
-        $payload = ['message' => 'Código enviado al correo.'];
-        if ($devCode) $payload['dev_code'] = $devCode;
-        return response()->json($payload);
+
+        return response()->json(['message' => 'Código enviado a tu correo.'] + $emailVerification->send($user));
     }
 
     /** POST /api/auth/email/verify */
-    public function verifyEmail(Request $request): JsonResponse
+    public function verifyEmail(Request $request, EmailVerificationChallenge $emailVerification): JsonResponse
     {
         $data = $request->validate(['code' => ['required', 'string', 'size:6']]);
         $user = $request->user();
-        $stored = cache()->get("email_verify:{$user->id}");
-        if (! $stored || ! Hash::check($data['code'], $stored)) {
+        if (! $emailVerification->verify($user, $data['code'])) {
             throw ValidationException::withMessages([
                 'code' => ['Código incorrecto o expirado.'],
             ]);
         }
-        $user->update(['email_verified_at' => now()]);
-        cache()->forget("email_verify:{$user->id}");
-        return response()->json(['message' => 'Correo verificado.']);
+        // forceFill: email_verified_at NO está en $fillable (a propósito), así que
+        // update() lo descartaba en silencio y el correo nunca quedaba verificado.
+        $user->forceFill(['email_verified_at' => now()])->save();
+
+        return response()->json([
+            'message' => 'Correo verificado.',
+            'is_email_verified' => true,
+        ]);
     }
 
     // ============ helpers ============
 
-    private function sendEmailVerificationCode(User $user): ?string
-    {
-        $code = (string) random_int(100000, 999999);
-        cache()->put("email_verify:{$user->id}", Hash::make($code), now()->addMinutes(30));
-        return $this->dispatchCode($user, new VerifyEmailCodeNotification($code), $code, 'verify');
-    }
-
     /**
-     * Despacha la notificación por correo. Siempre loguea el código en
-     * `storage/logs/laravel.log` por si necesitas depurar.
-     *
-     * Ya NO devolvemos el código en la respuesta — debe llegar al correo
-     * real. Si tu .env no tiene MAIL_* configurado, usa Mailpit en local
-     * (instrucciones en README).
+     * Despacha la notificación sin registrar ni devolver el código.
      */
-    private function dispatchCode(User $user, $notification, string $code, string $kind): ?string
+    private function dispatchCode(User $user, $notification, string $kind): void
     {
-        Log::info("[auth:{$kind}] código {$code} para {$user->email}");
-
         try {
             $user->notify($notification);
         } catch (\Throwable $e) {
-            Log::error('Mail falló al enviar código: ' . $e->getMessage());
+            Log::channel('security')->error('No se pudo enviar un código de autenticación.', [
+                'user_id' => $user->id,
+                'kind' => $kind,
+                'exception' => $e::class,
+            ]);
         }
-        return null; // nunca devolvemos al cliente
     }
 
     private function serializeUser(User $user): array

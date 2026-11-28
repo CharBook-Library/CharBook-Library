@@ -773,7 +773,7 @@ function ReaderError({ fileUrl }: { fileUrl?: string }) {
       <p className="text-sm opacity-80">No se pudo mostrar el documento.</p>
       {fileUrl && (
         <a href={fileUrl} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
-          Descargar archivo
+          Abrir documento
         </a>
       )}
     </div>

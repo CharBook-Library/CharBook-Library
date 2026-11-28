@@ -22,9 +22,15 @@ class FeedController extends Controller
         $scope = $request->query('scope', 'following');
 
         $query = Activity::query()
+            // Feed autenticado del usuario. Aun así, una actividad cuyo libro fue
+            // moderado (oculto/borrador/soft-deleted) no debe exponer sus metadatos:
+            // se EXCLUYE la actividad de libro no visible. Las actividades sin libro
+            // (book_id NULL, p. ej. "empezó a seguir") se conservan intactas.
+            ->where(fn ($q) => $q->whereNull('book_id')
+                ->orWhereHas('book', fn ($b) => $b->publiclyVisible()))
             ->with([
                 'user:id,name,username,avatar',
-                'book:' . self::BOOK_COLS,
+                'book' => fn ($q) => $q->publiclyVisible()->select(explode(',', self::BOOK_COLS)),
                 'book.author:id,name,slug',
             ])
             ->withExists([
@@ -56,7 +62,10 @@ class FeedController extends Controller
 
         $activity->load([
             'user:id,name,username,avatar',
-            'book:' . self::BOOK_COLS,
+            // Ruta pública: si el libro ya no es públicamente visible se hidrata como
+            // null (sin metadatos), conservando la actividad (contrato book nullable)
+            // y el 404 existente si la actividad no existe.
+            'book' => fn ($q) => $q->publiclyVisible()->select(explode(',', self::BOOK_COLS)),
             'book.author:id,name,slug',
         ]);
 

@@ -167,12 +167,6 @@ export default function SystemHealthPage() {
     onError: () => toast.error("No se pudo vaciar el log"),
   });
 
-  const clearMetricsMutation = useMutation({
-    mutationFn: () => adminApi.system.clearMetrics(),
-    onSuccess: (res) => { toast.success(res.message); invalidate(); },
-    onError: () => toast.error("No se pudieron vaciar las métricas"),
-  });
-
   const scanMutation = useMutation({
     mutationFn: () => adminApi.system.runFileScan(),
     onSuccess: (res) => { toast.success(res.message); invalidate(); },
@@ -382,25 +376,33 @@ export default function SystemHealthPage() {
           label="Stripe"
           level={
             !h.stripe.configured ? "warning"
-              : h.stripe.ping?.ok ? "ok" : "critical"
+              : h.stripe.ping == null ? "warning"
+                : h.stripe.ping.ok ? "ok" : "critical"
           }
           headline={
             !h.stripe.configured ? "Sin configurar"
-              : h.stripe.ping?.ok ? `OK (${h.stripe.mode})` : "Sin respuesta"
+              : h.stripe.ping == null ? "No comprobado"
+                : h.stripe.ping.ok ? `OK (${h.stripe.mode})` : "Sin respuesta"
           }
           detail={
             h.stripe.ping?.ok
               ? `ping ${h.stripe.ping.latency_ms} ms${h.stripe.webhook_configured ? "" : " · sin webhook"}`
-              : h.stripe.configured ? "revisa conexión" : "pagos inactivos"
+              : h.stripe.configured
+                ? (h.stripe.ping == null ? "no se consulta automáticamente" : "revisa conexión")
+                : "pagos inactivos"
           }
         />
         <MiniTile
           icon={Globe}
           label="Peticiones hoy"
-          level={h.requests.today.errors_5xx > 0 ? "warning" : "ok"}
-          headline={nf.format(h.requests.today.total)}
-          detail={`${h.requests.today.error_rate_pct}% err · media ${h.requests.today.avg_ms ?? "—"} ms`}
-          title={`p95 ≈ ${h.requests.today.p95_ms ?? "—"} ms · p99 ≈ ${h.requests.today.p99_ms ?? "—"} ms (aproximados por buckets) · ${h.requests.today.errors_5xx}× 5xx`}
+          level={!h.requests.instrumented ? "warning" : h.requests.today.errors_5xx > 0 ? "warning" : "ok"}
+          headline={h.requests.instrumented ? nf.format(h.requests.today.total) : "Sin medir"}
+          detail={h.requests.instrumented
+            ? `${h.requests.today.error_rate_pct}% err · media ${h.requests.today.avg_ms ?? "—"} ms`
+            : "No hay registro de peticiones activo"}
+          title={h.requests.instrumented
+            ? `p95 ≈ ${h.requests.today.p95_ms ?? "—"} ms · p99 ≈ ${h.requests.today.p99_ms ?? "—"} ms (aproximados por buckets) · ${h.requests.today.errors_5xx}× 5xx`
+            : "Las métricas de peticiones todavía no se recopilan"}
         />
         <MiniTile
           icon={Wifi}
@@ -813,23 +815,9 @@ export default function SystemHealthPage() {
             title="Rendimiento de la API"
             aside={
               <div className="flex items-center gap-2">
-                <span className="text-[10px] text-muted-foreground" title="Percentiles aproximados a partir de buckets de duración — no son exactos al milisegundo.">
-                  p95/p99 aproximados
+                <span className="text-[10px] text-muted-foreground" title="Esta instalación todavía no guarda métricas por petición.">
+                  métricas no instrumentadas
                 </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-6 px-2 text-[10px]"
-                  disabled={clearMetricsMutation.isPending}
-                  onClick={() => {
-                    if (confirm("¿Vaciar las métricas de rendimiento (contadores, peticiones lentas y últimos 5xx)? Útil tras una prueba de carga; la acción queda auditada.")) {
-                      clearMetricsMutation.mutate();
-                    }
-                  }}
-                >
-                  <Trash2 className="mr-1 h-3 w-3" />
-                  Vaciar métricas
-                </Button>
               </div>
             }
           />

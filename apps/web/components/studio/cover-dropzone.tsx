@@ -42,6 +42,10 @@ export function CoverDropzone({
 
   const aspectCls = aspectRatio === "square" ? "aspect-square" : "aspect-[2/3]";
   const sizeLabel = `${minWidth} × ${minHeight}`;
+  const expectedRatio = aspectRatio === "square" ? 1 : 2 / 3;
+  const ratioOff = actualSize
+    ? Math.abs(actualSize.w / actualSize.h - expectedRatio) / expectedRatio > 0.06
+    : false;
 
   const handleFile = useCallback(
     (file: File) => {
@@ -220,6 +224,11 @@ export function CoverDropzone({
             </p>
           )}
         </div>
+      ) : value && actualSize && ratioOff ? (
+        <p className="mt-1.5 flex items-start gap-1 text-[11px] text-amber-500">
+          <AlertCircle className="h-3 w-3 mt-0.5 shrink-0" />
+          {`Mide ${actualSize.w} × ${actualSize.h} px y no es ${aspectRatio === "square" ? "cuadrada" : "2:3"}: se recortarán los bordes.`}
+        </p>
       ) : hint ? (
         <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground">
           <ImageIcon className="h-3 w-3" />

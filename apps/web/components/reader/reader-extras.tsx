@@ -6,6 +6,7 @@ import { Lock } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import type { BookListItem } from "@/lib/types";
 import { CommentsSection } from "@/components/social/comments-section";
+import { BookCover } from "@/components/book/book-cover";
 
 /**
  * Bloque inferior estilo WEBTOON debajo del lector de cómic: recomendaciones
@@ -160,16 +161,15 @@ export function ReaderExtras({
                 {popular.slice(0, 8).map((b) => (
                   <li key={b.id}>
                     <Link href={`/libro/${b.slug}`} className="group flex items-center gap-3">
-                      <div className="h-16 w-12 shrink-0 overflow-hidden rounded bg-zinc-100">
-                        {b.cover ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={b.cover}
-                            alt={b.title}
-                            className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                            loading="lazy"
-                          />
-                        ) : null}
+                      <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded bg-zinc-100">
+                        <BookCover
+                          src={b.cover}
+                          title={b.title}
+                          sizes="48px"
+                          unoptimized
+                          compact
+                          className="object-cover transition-transform group-hover:scale-105"
+                        />
                       </div>
                       <div className="min-w-0">
                         <p className="line-clamp-2 text-xs font-semibold leading-tight text-zinc-800 group-hover:text-amber-600">

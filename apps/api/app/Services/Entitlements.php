@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Services\Summaries\AiSummaries;
 
 /**
  * Capa única de "entitlements" (qué puede usar cada plan).
@@ -35,6 +36,7 @@ class Entitlements
         'book_summaries' => 'premium_plus',
         'chapter_summaries' => 'premium_plus',
         'priority_access' => 'premium_plus',
+        'downloads' => 'premium_plus',
     ];
 
     /**
@@ -43,6 +45,17 @@ class Entitlements
      * ve el paywall correspondiente.
      */
     public const COMING_SOON = ['ai_audiobooks', 'book_summaries', 'chapter_summaries'];
+
+    public const AI_SUMMARY_FEATURES = ['book_summaries', 'chapter_summaries'];
+
+    public static function comingSoon(string $feature): bool
+    {
+        if (in_array($feature, self::AI_SUMMARY_FEATURES, true)) {
+            return ! AiSummaries::operational();
+        }
+
+        return in_array($feature, self::COMING_SOON, true);
+    }
 
     /** Plan efectivo del usuario: free | premium | premium_plus. */
     public static function plan(?User $user): string
@@ -85,7 +98,7 @@ class Entitlements
             return $required === 'premium_plus' ? 'requires_premium_plus' : 'requires_premium';
         }
 
-        return in_array($feature, self::COMING_SOON, true) ? 'coming_soon' : 'available';
+        return self::comingSoon($feature) ? 'coming_soon' : 'available';
     }
 
     /** Mapa completo de entitlements para el cliente. */

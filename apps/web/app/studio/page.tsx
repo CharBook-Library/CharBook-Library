@@ -19,6 +19,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { worksApi } from "@/lib/api-creator";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BookCover } from "@/components/book/book-cover";
 import { cn } from "@/lib/utils";
 import type { MyWork, WorkSubmissionStatus } from "@/lib/types";
 
@@ -201,15 +202,8 @@ function WorkRow({ work }: { work: MyWork }) {
         href={`/studio/obras/${work.id}/editar`}
         className="flex items-center gap-4 px-4 py-3 transition-colors hover:bg-accent/40"
       >
-        <div className="h-14 w-10 shrink-0 overflow-hidden rounded border border-border/60 bg-muted">
-          {work.cover && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={work.cover}
-              alt=""
-              className="h-full w-full object-cover"
-            />
-          )}
+        <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded border border-border/60 bg-muted">
+          <BookCover src={work.cover} title={work.title} alt="" sizes="40px" unoptimized compact className="object-cover" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

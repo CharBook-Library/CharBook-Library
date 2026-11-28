@@ -18,7 +18,7 @@ class BookEpubExporter
      * @param  Collection<int, \App\Models\Chapter>  $chapters  con `body` resuelto (texto plano)
      * @return string  binario del archivo .epub
      */
-    public function build(Book $book, Collection $chapters): string
+    public function build(Book $book, Collection $chapters, ?string $notice = null, ?string $rights = null): string
     {
         $tmp = tempnam(sys_get_temp_dir(), 'cbk_epub_');
         $zip = new ZipArchive();
@@ -36,7 +36,10 @@ class BookEpubExporter
         $author = $this->esc($book->creator->name ?? $book->author->name ?? 'CharBook Library');
         $lang = preg_match('/^[a-z]{2}$/i', (string) $book->language) ? strtolower($book->language) : 'es';
 
-        $zip->addFromString('OEBPS/title.xhtml', $this->titlePage($title, $author));
+        $noticeXml = $notice !== null && trim($notice) !== '' ? $this->esc($notice) : null;
+        $rightsXml = $rights !== null && trim($rights) !== '' ? $this->esc($rights) : null;
+
+        $zip->addFromString('OEBPS/title.xhtml', $this->titlePage($title, $author, $noticeXml, $rightsXml));
 
         $manifest = [
             '<item id="titlepage" href="title.xhtml" media-type="application/xhtml+xml"/>',
@@ -53,7 +56,7 @@ class BookEpubExporter
             $href = $id.'.xhtml';
             $ctitle = $this->esc(($c->title !== null && trim($c->title) !== '') ? $c->title : ('Capítulo '.$c->number));
 
-            $zip->addFromString("OEBPS/{$href}", $this->chapterXhtml($ctitle, (string) $c->body));
+            $zip->addFromString("OEBPS/{$href}", $this->chapterXhtml($ctitle, (string) $c->body, $noticeXml));
 
             $manifest[] = "<item id=\"{$id}\" href=\"{$href}\" media-type=\"application/xhtml+xml\"/>";
             $spine[] = "<itemref idref=\"{$id}\"/>";
@@ -64,7 +67,7 @@ class BookEpubExporter
 
         $zip->addFromString('OEBPS/nav.xhtml', $this->navXhtml($title, $navLis));
         $zip->addFromString('OEBPS/toc.ncx', $this->ncxXml($uid, $title, $ncxPoints));
-        $zip->addFromString('OEBPS/content.opf', $this->opfXml($uid, $title, $author, $lang, $manifest, $spine));
+        $zip->addFromString('OEBPS/content.opf', $this->opfXml($uid, $title, $author, $lang, $manifest, $spine, $rightsXml));
 
         $zip->close();
         $binary = file_get_contents($tmp);
@@ -85,8 +88,9 @@ class BookEpubExporter
 XML;
     }
 
-    private function opfXml(string $uid, string $title, string $author, string $lang, array $manifest, array $spine): string
+    private function opfXml(string $uid, string $title, string $author, string $lang, array $manifest, array $spine, ?string $rights = null): string
     {
+        $rightsXml = $rights !== null ? "\n    <dc:rights>{$rights}</dc:rights>" : '';
         $modified = gmdate('Y-m-d\TH:i:s\Z');
         $manifestXml = implode("\n    ", $manifest);
         $spineXml = implode("\n    ", $spine);
@@ -98,7 +102,7 @@ XML;
     <dc:identifier id="bookid">{$uid}</dc:identifier>
     <dc:title>{$title}</dc:title>
     <dc:creator>{$author}</dc:creator>
-    <dc:language>{$lang}</dc:language>
+    <dc:language>{$lang}</dc:language>{$rightsXml}
     <meta property="dcterms:modified">{$modified}</meta>
   </metadata>
   <manifest>
@@ -151,8 +155,10 @@ XML;
 XML;
     }
 
-    private function titlePage(string $title, string $author): string
+    private function titlePage(string $title, string $author, ?string $notice = null, ?string $rights = null): string
     {
+        $extra = ($rights !== null ? "\n    <p class=\"book-rights\">{$rights}</p>" : '').($notice !== null ? "\n    <p class=\"book-notice\">{$notice}</p>" : '');
+
         return <<<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
@@ -162,15 +168,17 @@ XML;
   <section class="titlepage">
     <h1 class="book-title">{$title}</h1>
     <p class="book-author">{$author}</p>
-    <p class="book-source">Descargado de CharBook Library</p>
+    <p class="book-source">Descargado de CharBook Library</p>{$extra}
   </section>
 </body>
 </html>
 XML;
     }
 
-    private function chapterXhtml(string $title, string $body): string
+    private function chapterXhtml(string $title, string $body, ?string $notice = null): string
     {
+        $mark = $notice !== null ? "\n  <p class=\"copy-mark\">{$notice}</p>" : '';
+
         return <<<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
@@ -178,7 +186,7 @@ XML;
 <head><meta charset="utf-8"/><title>{$title}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>
 <body>
   <h2 class="chapter-title">{$title}</h2>
-  {$this->bodyToParagraphs($body)}
+  {$this->bodyToParagraphs($body)}{$mark}
 </body>
 </html>
 XML;
@@ -214,11 +222,15 @@ p.book-source { text-align: center; font-size: .8em; color: #999; margin-top: 2e
 h2.chapter-title { font-size: 1.4em; margin: 1.5em 0 1em; text-align: center; }
 p { margin: 0 0 1em; text-align: justify; text-indent: 1.2em; }
 .titlepage { text-align: center; }
+p.book-rights, p.book-notice { text-align: center; text-indent: 0; font-size: .75em; color: #777; margin-top: 1em; }
+p.copy-mark { text-align: center; text-indent: 0; font-size: .7em; color: #999; margin-top: 2.5em; }
 CSS;
     }
 
     private function esc(string $s): string
     {
+        $s = (string) preg_replace('/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', mb_scrub($s, 'UTF-8'));
+
         return htmlspecialchars($s, ENT_QUOTES | ENT_XML1, 'UTF-8');
     }
 }

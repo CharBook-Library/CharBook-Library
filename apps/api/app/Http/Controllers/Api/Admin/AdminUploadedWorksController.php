@@ -17,7 +17,7 @@ use Illuminate\Validation\Rule;
 class AdminUploadedWorksController extends Controller
 {
     public const MOD_ACTIONS = [
-        'hide', 'unhide', 'review', 'sensitive', 'unsensitive',
+        'hide', 'unhide', 'review', 'publish', 'sensitive', 'unsensitive',
         'pin', 'unpin', 'recommend', 'unrecommend', 'trend', 'untrend',
     ];
 
@@ -42,7 +42,14 @@ class AdminUploadedWorksController extends Controller
         $query = Book::query()
             ->whereNotNull('creator_id')
             ->with([
-                'creator:id,name,username,avatar,creator_status,creator_tier',
+                // Precarga roles + published_books_as_creator_exists en el creador
+                // para que creator_level no consulte por fila. Incluye las tres
+                // columnas del accesor (creator_level/creator_tier/creator_status)
+                // para que el nivel salga EXACTO (antes se omitía creator_level →
+                // se ignoraba el override del admin).
+                'creator' => fn ($q) => $q
+                    ->select('id', 'name', 'username', 'avatar', 'creator_status', 'creator_tier', 'creator_level')
+                    ->withCreatorLevelData(),
                 'categories:id,name,slug',
             ]);
 
@@ -66,7 +73,13 @@ class AdminUploadedWorksController extends Controller
             $query->where('title', 'ILIKE', $like);
         }
 
-        $query->orderBy('created_at', $sort === 'newest' ? 'desc' : 'asc');
+        match ($sort) {
+            'newest' => $query->orderByDesc('created_at'),
+            'title' => $query->orderBy('title'),
+            'views' => $query->orderByDesc('views_count'),
+            'readers' => $query->orderByDesc('total_readings_count'),
+            default => $query->orderBy('created_at'),
+        };
 
         $works = $query->paginate(20)->withQueryString();
 
@@ -88,7 +101,13 @@ class AdminUploadedWorksController extends Controller
     public function show(Request $request, Book $work): JsonResponse
     {
         $work->load([
-            'creator:id,name,username,avatar,creator_status,creator_tier',
+            // Carga las TRES columnas del accesor (creator_level/creator_tier/
+            // creator_status) + roles + published_books_as_creator_exists, para que
+            // creator_level respete el override y no consulte por fila. El select
+            // parcial anterior omitía creator_level → ignoraba el override.
+            'creator' => fn ($q) => $q
+                ->select('id', 'name', 'username', 'avatar', 'creator_level', 'creator_status', 'creator_tier')
+                ->withCreatorLevelData(),
             'categories:id,name,slug',
             'author:id,name,slug',
         ]);
@@ -108,6 +127,12 @@ class AdminUploadedWorksController extends Controller
 
         $admin = $request->user();
 
+        $statusBefore = [
+            'submission_status' => $work->submission_status,
+            'is_published' => (bool) $work->is_published,
+            'is_hidden' => (bool) $work->is_hidden,
+        ];
+
         match ($data['action']) {
             'hide' => $work->forceFill([
                 'is_hidden' => true,
@@ -126,6 +151,13 @@ class AdminUploadedWorksController extends Controller
                 'submission_status' => 'review',
                 'is_published' => false,
             ])->save(),
+            'publish' => $work->forceFill([
+                'submission_status' => 'published',
+                'is_published' => true,
+                'is_hidden' => false,
+                'hidden_at' => null,
+                'hidden_by' => null,
+            ])->save(),
             'sensitive' => $work->forceFill(['is_sensitive' => true])->save(),
             'unsensitive' => $work->forceFill(['is_sensitive' => false])->save(),
             'pin' => $work->forceFill(['is_pinned' => true, 'is_featured' => true])->save(),
@@ -135,6 +167,24 @@ class AdminUploadedWorksController extends Controller
             'trend' => $work->forceFill(['is_trending' => true])->save(),
             'untrend' => $work->forceFill(['is_trending' => false])->save(),
         };
+
+        \App\Services\AuditLogger::log(
+            $request,
+            'work.moderate',
+            entityType: 'book',
+            entityId: $work->id,
+            entityLabel: $work->title,
+            reason: "Acción: {$data['action']}",
+            before: $statusBefore,
+            after: [
+                'submission_status' => $work->submission_status,
+                'is_published' => (bool) $work->is_published,
+                'is_hidden' => (bool) $work->is_hidden,
+            ],
+        );
+
+        // Moderar una obra la saca de "por revisar": refresca el dashboard.
+        DashboardController::forgetSummary();
 
         return response()->json([
             'data' => $this->serialize($work->fresh()),
@@ -165,12 +215,16 @@ class AdminUploadedWorksController extends Controller
             'slug.unique' => 'Ese slug ya está en uso.',
         ]);
 
-        if (isset($data['category_ids'])) {
-            $work->categories()->sync($data['category_ids']);
-            unset($data['category_ids']);
-        }
+        $categoryIds = $data['category_ids'] ?? null;
+        unset($data['category_ids']);
 
         $work->update($data);
+
+        // Después del update: el estado de visibilidad ya es el definitivo, así que
+        // la reindexación decide correctamente si el libro debe entrar o salir.
+        if ($categoryIds !== null) {
+            $work->syncCategoriesAndReindex($categoryIds);
+        }
 
         return response()->json([
             'data' => $this->serialize($work->fresh(), full: true),
@@ -184,6 +238,14 @@ class AdminUploadedWorksController extends Controller
      */
     public function destroy(Request $request, Book $work): JsonResponse
     {
+        \App\Services\AuditLogger::log(
+            $request,
+            'work.delete',
+            entityType: 'book',
+            entityId: $work->id,
+            entityLabel: $work->title,
+        );
+
         $work->delete();
 
         return response()->json(['message' => 'Obra eliminada.']);

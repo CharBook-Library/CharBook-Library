@@ -5,16 +5,19 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Book;
 use App\Models\Chapter;
-use App\Services\Export\BookEpubExporter;
-use App\Services\Import\ImportManager;
+use App\Services\BookAccessPolicy;
+use App\Services\FileGuard;
+use App\Services\MediaStorage;
 use App\Services\PlatformSettings;
+use App\Services\Reading\ChapterText;
+use App\Services\Reading\ComicPageUrl;
+use App\Services\RemoteFileFetcher;
+use App\Services\SignedMediaViewer;
 use App\Services\UnlockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
-use Symfony\Component\HttpFoundation\Response;
+use Illuminate\Support\Facades\URL;
 
 /**
  * Endpoints públicos de lectura de obras.
@@ -24,7 +27,15 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class ReadingController extends Controller
 {
-    public function __construct(private readonly UnlockService $unlocks) {}
+    public function __construct(
+        private readonly UnlockService $unlocks,
+        private readonly RemoteFileFetcher $remoteFiles,
+        private readonly ChapterText $chapterText,
+        private readonly ComicPageUrl $comicPageUrls,
+        private readonly BookAccessPolicy $bookAccess,
+        private readonly SignedMediaViewer $signedViewer,
+        private readonly MediaStorage $mediaStorage,
+    ) {}
 
     /**
      * GET /api/books/{book:slug}/chapters
@@ -37,7 +48,7 @@ class ReadingController extends Controller
         $chapters = $book->chapters()
             ->where('is_published', true)
             ->orderBy('position')
-            ->get(['id', 'number', 'title', 'author_note', 'file_url', 'file_type', 'cover_path', 'cover_url', 'position', 'created_at']);
+            ->get(['id', 'number', 'title', 'author_note', 'file_path', 'file_url', 'file_type', 'cover_path', 'cover_url', 'position', 'created_at']);
 
         return response()->json([
             'data' => $chapters->map(fn ($c) => [
@@ -45,7 +56,7 @@ class ReadingController extends Controller
                 'number' => (int) $c->number,
                 'title' => $c->title,
                 'has_body' => true,
-                'has_file' => (bool) $c->file_url,
+                'has_file' => (bool) ($c->file_path || $c->file_url),
                 'file_type' => $c->file_type,
                 'cover_url' => $c->cover_link,
                 'position' => (int) $c->position,
@@ -97,6 +108,10 @@ class ReadingController extends Controller
             ], 402);
         }
 
+        if ($viewer && $access['reason'] === 'subscription') {
+            $this->unlocks->recordSubscriptionRead($viewer, $book, $chapter, (int) $access['price']);
+        }
+
         // Capítulos adyacentes para navegación
         $prev = $book->chapters()
             ->where('is_published', true)
@@ -124,16 +139,20 @@ class ReadingController extends Controller
                 'author_note' => $chapter->author_note,
                 // El PDF del capítulo se sirve por el file-proxy del API (streaming
                 // server-side desde R2/public con CORS *), no la URL cruda de R2.
-                'file_url' => strtolower((string) $chapter->file_type) === 'pdf'
-                    ? url("/api/chapters/{$chapter->id}/file-proxy")
-                    : $chapter->file_link,
+                'file_url' => ($chapter->file_path || $chapter->file_url)
+                    ? URL::temporarySignedRoute(
+                        'chapters.file-proxy',
+                        now()->addMinutes(5),
+                        ['chapter' => $chapter->id, 'viewer' => $viewer?->id ?? 0],
+                    )
+                    : null,
                 'file_type' => $chapter->file_type,
                 'file_size' => $chapter->file_size,
                 // Páginas de cómic del capítulo (vacío en capítulos de texto/PDF).
                 // Si trae páginas, el lector las muestra como webtoon continuo.
                 'pages' => $chapter->comicPages()->get()->map(fn ($p) => [
                     'id' => $p->id,
-                    'image_url' => $p->image_link,
+                    'image_url' => $this->comicPageUrls->forViewer($p, $viewer),
                     'position' => (int) $p->position,
                     'width' => $p->width,
                     'height' => $p->height,
@@ -148,6 +167,7 @@ class ReadingController extends Controller
                 'work_format' => $book->work_format,
                 'author_note_start' => $book->author_note_start,
                 'author_note_end' => $book->author_note_end,
+                'allow_ai_summaries' => $book->allow_ai_summaries !== false,
             ],
             'prev' => $prev ? ['number' => $prev->number, 'title' => $prev->title] : null,
             'next' => $next ? ['number' => $next->number, 'title' => $next->title] : null,
@@ -163,78 +183,18 @@ class ReadingController extends Controller
      */
     private function readableBody(Chapter $chapter): ?string
     {
-        if ($chapter->body !== null && trim($chapter->body) !== '') {
-            return $chapter->body;
-        }
-
-        $ext = strtolower((string) $chapter->file_type);
-        if (! in_array($ext, ['txt', 'docx', 'epub'], true)) {
-            return $chapter->body;
-        }
-
-        // Localiza el archivo: disco público (file_path) o descarga la URL.
-        $absPath = null;
-        $tmp = null;
-        if ($chapter->file_path && Storage::disk('public')->exists($chapter->file_path)) {
-            $absPath = Storage::disk('public')->path($chapter->file_path);
-        } elseif ($chapter->file_url) {
-            try {
-                $bytes = Http::timeout(20)->get($chapter->file_url)->body();
-                if ($bytes !== '') {
-                    $tmp = tempnam(sys_get_temp_dir(), 'read').'.'.$ext;
-                    file_put_contents($tmp, $bytes);
-                    $absPath = $tmp;
-                }
-            } catch (\Throwable $e) {
-                return $chapter->body;
-            }
-        }
-        if (! $absPath) {
-            return $chapter->body;
-        }
-
-        try {
-            $parsed = app(ImportManager::class)->parse($absPath, $ext);
-        } catch (\Throwable $e) {
-            report($e);
-            $parsed = [];
-        } finally {
-            if ($tmp && is_file($tmp)) {
-                @unlink($tmp);
-            }
-        }
-
-        if (empty($parsed)) {
-            return $chapter->body;
-        }
-
-        $parts = [];
-        foreach ($parsed as $pc) {
-            if (trim($pc->title) !== '') {
-                $parts[] = trim($pc->title);
-            }
-            if (trim($pc->body) !== '') {
-                $parts[] = trim($pc->body);
-            }
-        }
-        $body = trim(implode("\n\n", $parts));
-        if ($body === '') {
-            return $chapter->body;
-        }
-
-        // Cachea para no re-parsear en cada lectura.
-        $chapter->update(['body' => $body]);
-
-        return $body;
+        return $this->chapterText->readable($chapter);
     }
 
     /**
      * GET /api/books/{book:slug}/pages
      * Páginas de cómic en orden (para el viewer).
      */
-    public function pages(Book $book): JsonResponse
+    public function pages(Request $request, Book $book): JsonResponse
     {
         $this->assertPubliclyReadable($book);
+        $viewer = $request->user('sanctum');
+        $this->bookAccess->assertFileAccess($viewer, $book);
 
         $pages = $book->comicPages()
             ->whereNull('chapter_id')
@@ -251,7 +211,7 @@ class ReadingController extends Controller
         return response()->json([
             'data' => $pages->map(fn ($p) => [
                 'id' => $p->id,
-                'image_url' => $p->image_link,
+                'image_url' => $this->comicPageUrls->forViewer($p, $viewer),
                 'position' => (int) $p->position,
                 'width' => $p->width,
                 'height' => $p->height,
@@ -277,101 +237,76 @@ class ReadingController extends Controller
         $chapter->loadMissing('book');
         $book = $chapter->book;
         abort_unless((bool) $book, 404, 'Capítulo no disponible.');
-        $this->assertPubliclyReadable($book);
 
-        // Capítulo de pago → solo con URL firmada (ruta segura del lector).
-        if ((int) $chapter->coin_price > 0 && ! $request->hasValidSignature()) {
-            abort(403, 'Usa la ruta segura para este capítulo.');
+        abort_unless($request->hasValidSignature(), 403, 'Usa la ruta segura para este capítulo.');
+        $viewer = $this->signedViewer->resolve($request);
+        $ownerOrStaff = $this->bookAccess->canBypassVisibility($viewer, $book);
+        if (! $ownerOrStaff) {
+            $this->assertPubliclyReadable($book);
+            abort_unless($chapter->is_published, 404, 'Capítulo no disponible.');
+            abort_unless(
+                $this->unlocks->chapterAccess($viewer, $book, $chapter)['access'],
+                403,
+                'No tienes acceso a este capítulo.',
+            );
         }
 
         $contentType = match (strtolower((string) $chapter->file_type)) {
             'pdf' => 'application/pdf',
             'epub' => 'application/epub+zip',
+            'txt' => 'text/plain; charset=UTF-8',
+            'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'png' => 'image/png',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'webp' => 'image/webp',
             default => 'application/octet-stream',
         };
         $filename = "cap-{$chapter->number}." . ($chapter->file_type ?: 'bin');
         $headers = [
             'Content-Type' => $contentType,
             'Content-Disposition' => 'inline; filename="' . $filename . '"',
-            'Access-Control-Allow-Origin' => '*',
-            'Cache-Control' => 'public, max-age=86400',
+            'Cache-Control' => 'private, no-store',
         ];
 
         if ($chapter->file_path) {
-            $public = Storage::disk('public');
-            if ($public->exists($chapter->file_path)) {
-                return $public->download($chapter->file_path, $filename, $headers);
-            }
+            $disk = $this->mediaStorage->privateDiskFor($chapter->file_path);
+            abort_unless($disk, 404, 'Archivo no disponible.');
+
             try {
-                if (Storage::disk('r2_books')->exists($chapter->file_path)) {
-                    return Storage::disk('r2_books')->download($chapter->file_path, $filename, $headers);
-                }
+                return Storage::disk($disk)->download($chapter->file_path, $filename, $headers);
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('chapterFileProxy R2: ' . $e->getMessage());
+                \Illuminate\Support\Facades\Log::warning('chapterFileProxy storage no disponible.', [
+                    'chapter_id' => $chapter->id,
+                    'exception' => $e::class,
+                ]);
+                abort(404, 'Archivo no disponible.');
             }
         }
         if ($chapter->file_url) {
-            return redirect($chapter->file_url);
+            try {
+                $remote = $this->remoteFiles->fetch(
+                    $chapter->file_url,
+                    FileGuard::WORK_MAX_BYTES_BY_EXT[strtolower((string) $chapter->file_type)] ?? null,
+                );
+
+                return response()
+                    ->download($remote['path'], $filename, $headers)
+                    ->deleteFileAfterSend(true);
+            } catch (\InvalidArgumentException) {
+                abort(403, 'El origen externo del archivo no está permitido.');
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('chapterFileProxy externo no disponible.', [
+                    'chapter_id' => $chapter->id,
+                    'exception' => $e::class,
+                ]);
+            }
         }
         abort(404, 'Archivo no disponible.');
     }
 
-    /**
-     * GET /api/books/{book:slug}/download
-     * Descarga la obra en UN solo archivo, solo si el creador lo permite.
-     * - Serie / capítulos de texto → EPUB con los capítulos a los que el lector
-     *   tiene acceso (respeta el paywall: no descarga lo que no ha desbloqueado).
-     * - Libro completo con archivo subido (gratis) → el archivo original.
-     */
-    public function download(Request $request, Book $book): Response
-    {
-        $this->assertPubliclyReadable($book);
-
-        if (! $book->allow_download) {
-            abort(403, 'El autor no permite descargar esta obra.');
-        }
-
-        $viewer = $request->user('sanctum');
-
-        // 1) Capítulos de texto accesibles → EPUB.
-        $accessibleText = $book->chapters()
-            ->where('is_published', true)
-            ->orderBy('position')
-            ->get()
-            ->filter(fn (Chapter $c) => $this->unlocks->chapterAccess($viewer, $book, $c)['access'])
-            ->map(function (Chapter $c) {
-                $c->setAttribute('body', $this->readableBody($c));
-                return $c;
-            })
-            ->filter(fn (Chapter $c) => trim((string) $c->body) !== '')
-            ->values();
-
-        if ($accessibleText->isNotEmpty()) {
-            $epub = app(BookEpubExporter::class)->build($book, $accessibleText);
-            $book->increment('downloads_count');
-            $filename = (Str::slug($book->title) ?: 'obra').'.epub';
-
-            return response($epub, 200, [
-                'Content-Type' => 'application/epub+zip',
-                'Content-Disposition' => 'attachment; filename="'.$filename.'"',
-                'Content-Length' => (string) strlen($epub),
-                'Cache-Control' => 'no-store',
-            ]);
-        }
-
-        // 2) Libro completo con archivo subido (solo obras gratuitas).
-        if ($book->file_path && $book->access_type === 'free' && Storage::disk('public')->exists($book->file_path)) {
-            $book->increment('downloads_count');
-            $ext = $book->file_type === 'pdf' ? 'pdf' : ($book->file_type === 'epub' ? 'epub' : 'epub');
-
-            return Storage::disk('public')->download($book->file_path, (Str::slug($book->title) ?: 'obra').'.'.$ext);
-        }
-
-        abort(404, 'No hay contenido descargable disponible para esta obra.');
-    }
-
     private function assertPubliclyReadable(Book $book): void
     {
-        abort_if(! $book->is_published || $book->is_hidden, 404);
+        // Política canónica centralizada en el modelo (gemela de publiclyVisible).
+        abort_if(! $book->isPubliclyReadable(), 404);
     }
 }

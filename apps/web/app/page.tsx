@@ -1,13 +1,21 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import Image from "next/image";
 import { Search, BookOpen, ArrowRight, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BookRow } from "@/components/book-row";
+import { BookCover } from "@/components/book/book-cover";
 import { api } from "@/lib/api";
+import { JsonLd } from "@/components/seo/json-ld";
+import { absoluteUrl, SITE_NAME, SITE_URL } from "@/lib/site";
 
 // Revalida los datos cada 60s en el server
 export const revalidate = 60;
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+  openGraph: { url: "/" },
+};
 
 export default async function HomePage() {
   // 🚀 Server-side data fetching paralelo (carga rápida + SEO)
@@ -22,6 +30,38 @@ export default async function HomePage() {
 
   return (
     <>
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@graph": [
+            {
+              "@type": "Organization",
+              "@id": `${SITE_URL}/#organization`,
+              name: SITE_NAME,
+              url: SITE_URL,
+              logo: absoluteUrl("/apple-icon.png"),
+              email: "charbooklibrary@gmail.com",
+              sameAs: [
+                "https://www.instagram.com/charbooklibrary/",
+                "https://www.facebook.com/profile.php?id=61595386531514",
+              ],
+            },
+            {
+              "@type": "WebSite",
+              "@id": `${SITE_URL}/#website`,
+              name: SITE_NAME,
+              url: SITE_URL,
+              inLanguage: "es",
+              publisher: { "@id": `${SITE_URL}/#organization` },
+              potentialAction: {
+                "@type": "SearchAction",
+                target: { "@type": "EntryPoint", urlTemplate: `${SITE_URL}/catalogo?search={search_term_string}` },
+                "query-input": "required name=search_term_string",
+              },
+            },
+          ],
+        }}
+      />
       {/* ========== HERO ========== */}
       <section className="relative overflow-hidden border-b border-border/40">
         {/* Glow decorations */}
@@ -42,7 +82,7 @@ export default async function HomePage() {
             </span>
 
             <h1 className="font-serif text-4xl font-bold leading-[1.05] tracking-tight md:text-6xl">
-              Miles de{" "}
+              Los grandes{" "}
               <span className="bg-gradient-to-r from-primary to-amber-300 bg-clip-text text-transparent">
                 clásicos
               </span>{" "}
@@ -58,12 +98,14 @@ export default async function HomePage() {
             <form
               action="/catalogo"
               method="get"
+              role="search"
               className="relative max-w-md"
             >
               <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 name="search"
                 placeholder="Buscar título, autor o tema..."
+                aria-label="Buscar en el catálogo"
                 className="h-12 rounded-full border-border/60 bg-card pl-11 pr-28 text-base shadow-lg shadow-black/10 focus-visible:ring-primary/50"
               />
               <Button
@@ -101,12 +143,12 @@ export default async function HomePage() {
             >
               <div className="pointer-events-none absolute -inset-6 -z-10 rounded-3xl bg-gradient-to-tr from-primary/30 via-amber-300/20 to-blue-500/20 opacity-60 blur-3xl transition-opacity group-hover:opacity-90" />
               <div className="relative aspect-[2/3] overflow-hidden rounded-2xl border border-border/60 shadow-2xl shadow-black/40 transition-transform duration-500 group-hover:scale-[1.02]">
-                <Image
+                <BookCover
                   src={heroBook.cover}
-                  alt={heroBook.title}
-                  fill
+                  title={heroBook.title}
                   sizes="(max-width: 768px) 0px, 400px"
                   priority
+                  compact
                   className="object-cover"
                 />
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent p-6">
@@ -207,16 +249,6 @@ export default async function HomePage() {
         </Button>
       </section>
 
-      {/* ========== FOOTER ========== */}
-      <footer className="border-t border-border/40 py-8">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 text-sm text-muted-foreground md:flex-row md:px-6">
-          <p>© {new Date().getFullYear()} CharBook Library. Hecho con pasión por la lectura.</p>
-          <div className="flex gap-4">
-            <Link href="/catalogo" className="hover:text-foreground">Catálogo</Link>
-            <Link href="/login" className="hover:text-foreground">Cuenta</Link>
-          </div>
-        </div>
-      </footer>
     </>
   );
 }

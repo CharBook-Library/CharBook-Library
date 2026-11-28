@@ -80,7 +80,9 @@ class ReadingStatusController extends Controller
                 $q->where('book_user.status', $request->query('status'))
             )
             ->with('author:id,name,slug')
-            ->where('is_published', true)
+            // Misma política pública canónica que el catálogo: `is_published` solo
+            // dejaba pasar los libros ocultados por moderación.
+            ->publiclyVisible()
             ->orderByPivot('updated_at', 'desc')
             ->paginate(24)
             ->withQueryString();

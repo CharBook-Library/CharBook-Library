@@ -25,6 +25,7 @@ const REQUIRED: Record<string, PlanTier> = {
   book_summaries: "premium_plus",
   chapter_summaries: "premium_plus",
   priority_access: "premium_plus",
+  downloads: "premium_plus",
 };
 const COMING_SOON = new Set(["ai_audiobooks", "book_summaries", "chapter_summaries"]);
 const RANK: Record<PlanTier, number> = { free: 0, premium: 1, premium_plus: 2 };

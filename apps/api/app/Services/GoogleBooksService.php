@@ -40,7 +40,7 @@ class GoogleBooksService
             $item = $res->json('items.0');
             return $item ? $this->normalize($item) : null;
         } catch (\Throwable $e) {
-            Log::warning('GoogleBooks ISBN lookup failed: ' . $e->getMessage());
+            Log::warning('GoogleBooks ISBN lookup failed.', ['exception' => $e::class]);
             return null;
         }
     }
@@ -61,7 +61,7 @@ class GoogleBooksService
             $item = $res->json('items.0');
             return $item ? $this->normalize($item) : null;
         } catch (\Throwable $e) {
-            Log::warning('GoogleBooks title lookup failed: ' . $e->getMessage());
+            Log::warning('GoogleBooks title lookup failed.', ['exception' => $e::class]);
             return null;
         }
     }

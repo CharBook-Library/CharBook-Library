@@ -1,6 +1,6 @@
 import Link from "next/link";
-import Image from "next/image";
 import { Library, Lock } from "lucide-react";
+import { BookCover } from "@/components/book/book-cover";
 import type { AnthologyCard as AnthologyCardType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -30,13 +30,7 @@ export function AnthologyCard({ anthology, className }: AnthologyCardProps) {
               className="relative aspect-[2/3] w-12 shrink-0 overflow-hidden rounded-t-sm border border-border/40 shadow-md transition-transform group-hover:-translate-y-1"
               style={{ transitionDelay: `${i * 40}ms` }}
             >
-              <Image
-                src={cover}
-                alt=""
-                fill
-                sizes="48px"
-                className="object-cover"
-              />
+              <BookCover src={cover} title="" alt="" sizes="48px" compact className="object-cover" />
             </div>
           ))
         ) : (

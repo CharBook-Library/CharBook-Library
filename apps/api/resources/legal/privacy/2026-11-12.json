@@ -1,0 +1,113 @@
+{
+  "title": "Aviso de Privacidad",
+  "summary": "Aviso de privacidad integral según la Ley Federal de Protección de Datos Personales en Posesión de los Particulares de 2025: qué datos usamos y para qué, con qué proveedores, cuánto tiempo los guardamos y cómo ejercer tus derechos.",
+  "requires_acceptance": true,
+  "intro": "Este aviso explica qué datos personales tratamos en CharBook, para qué, con quién los compartimos y cómo puedes ejercer tus derechos. No vendemos tus datos personales ni los usamos para publicidad personalizada.",
+  "sections": [
+    {
+      "id": "responsable",
+      "title": "Responsable",
+      "blocks": [
+        { "type": "p", "text": "El responsable de tus datos personales es **{{owner_name}}**, con domicilio en {{owner_address}}. Contacto para temas de privacidad: [{{owner_privacy_email}}](mailto:{{owner_privacy_email}})." }
+      ]
+    },
+    {
+      "id": "datos",
+      "title": "Datos que tratamos",
+      "blocks": [
+        { "type": "ul", "items": [
+          "**Cuenta:** nombre, nombre de usuario, correo, contraseña cifrada, idioma y, si entras con Google, tu identificador y tu foto de Google.",
+          "**Edad:** tu confirmación de que tienes al menos 13 años y, si eres menor de 18, el permiso de tu madre, padre o tutor.",
+          "**Perfil y comunidad:** foto, biografía, reseñas, comentarios, antologías, seguidores y lo que decidas publicar.",
+          "**Lectura:** obras guardadas, progreso, desbloqueos y lecturas con plan, necesarias para tu biblioteca y para pagar a los autores.",
+          "**Pagos:** historial de compras y suscripciones, e identificadores de Stripe. Los datos completos de tu tarjeta los trata Stripe y nunca llegan a nuestros servidores.",
+          "**Creadores:** datos de la solicitud (nombre público, seudónimo, biografía, géneros, idiomas y enlaces), datos de la cuenta de cobro en Stripe y el resultado de la verificación de identidad.",
+          "**Técnicos y de seguridad:** dirección IP, navegador o dispositivo, registros de acceso y de seguridad, y la evidencia de tus aceptaciones.",
+          "**Enlaces de compra:** cuando abres un enlace a otra tienda registramos el clic (tu cuenta si iniciaste sesión, tu IP cifrada y tu navegador) para saber qué enlaces se usan."
+        ] },
+        { "type": "p", "text": "**Datos sensibles.** Solo si eres creador y quieres retirar ganancias, nuestro proveedor de verificación (Didit o Shufti) trata la imagen de tu identificación oficial o pasaporte y una selfie en vivo, que contienen datos biométricos. Lo hace únicamente con tu consentimiento expreso, que registramos con fecha y hora. CharBook no recibe ni guarda tus fotos: solo el resultado (si se aprobó, si eres mayor de edad y el país del documento) y una huella cifrada que impide usar el mismo documento en varias cuentas." }
+      ]
+    },
+    {
+      "id": "finalidades",
+      "title": "Para qué usamos tus datos",
+      "blocks": [
+        { "type": "p", "text": "Finalidades necesarias para darte el servicio:" },
+        { "type": "ul", "items": [
+          "Crear y administrar tu cuenta e iniciar sesión.",
+          "Darte acceso a las obras, tu biblioteca y la comunidad.",
+          "Cobrar compras y suscripciones, enviarte el aviso antes de cada renovación y atender reembolsos.",
+          "Pagar a los creadores, verificar su identidad y su edad, y cumplir obligaciones fiscales.",
+          "Proteger la plataforma: prevenir fraude, abusos, accesos indebidos e infracciones de derechos de autor.",
+          "Atender tus solicitudes y cumplir la ley y los requerimientos de las autoridades."
+        ] },
+        { "type": "p", "text": "Finalidad voluntaria: medir de forma estadística cuántas personas visitan y leen cada obra en la web, con un identificador anónimo, **solo si la aceptas** en el aviso de cookies. Puedes negarte o cambiar de opinión cuando quieras en «Preferencias de cookies», sin que eso afecte el servicio." }
+      ]
+    },
+    {
+      "id": "proveedores",
+      "title": "Con quién compartimos datos",
+      "blocks": [
+        { "type": "p", "text": "Compartimos solo lo necesario con proveedores que tratan los datos por encargo nuestro y bajo contrato:" },
+        { "type": "ul", "items": [
+          "**Stripe:** pagos, suscripciones y pagos a creadores.",
+          "**Google:** inicio de sesión, solo si eliges ese método.",
+          "**Cloudflare:** almacenamiento de portadas y archivos de las obras.",
+          "**Didit y Shufti:** verificación de identidad de creadores.",
+          "**Anthropic y Google:** resúmenes con inteligencia artificial; reciben el texto de la obra, no tus datos personales.",
+          "**Proveedores de alojamiento y de envío de correo** que usamos para operar el servicio."
+        ] },
+        { "type": "p", "text": "Algunos de estos proveedores están fuera de México, por ejemplo en Estados Unidos o en la Unión Europea. También entregamos datos cuando una autoridad competente los pide conforme a la ley. No hacemos transferencias que requieran tu consentimiento." }
+      ]
+    },
+    {
+      "id": "derechos",
+      "title": "Tus derechos y cómo ejercerlos",
+      "blocks": [
+        { "type": "p", "text": "Puedes acceder a tus datos, rectificarlos, cancelarlos u oponerte a su uso (derechos ARCO), así como revocar tu consentimiento o limitar el uso de tus datos. Muchas acciones están en **Ajustes**: editar tu perfil, tus preferencias, tus cookies y eliminar tu cuenta." },
+        { "type": "p", "text": "Para lo demás escribe a [{{owner_privacy_email}}](mailto:{{owner_privacy_email}}) desde el correo de tu cuenta con tu nombre, el derecho que quieres ejercer, una descripción clara de los datos y, si actúas en nombre de otra persona, el documento que lo acredite. Es gratis. Te respondemos dentro del plazo legal de 20 días y, si procede, lo hacemos efectivo en los 15 días siguientes." },
+        { "type": "p", "text": "Si no estás de acuerdo con nuestra respuesta, o si no te respondemos, puedes acudir a la Secretaría Anticorrupción y Buen Gobierno, la autoridad de protección de datos personales en México." }
+      ]
+    },
+    {
+      "id": "cookies",
+      "title": "Cookies y tecnologías similares",
+      "blocks": [
+        { "type": "p", "text": "En la web usamos cookies y almacenamiento del navegador necesarios para tu sesión, tu idioma y tus preferencias, y solo con tu permiso un identificador anónimo de medición. El detalle está en la [Política de Cookies](/cookies). La app móvil no usa cookies ni herramientas de publicidad o de analítica de terceros." }
+      ]
+    },
+    {
+      "id": "conservacion",
+      "title": "Cuánto tiempo guardamos tus datos",
+      "blocks": [
+        { "type": "ul", "items": [
+          "Datos de tu cuenta: mientras esté activa.",
+          "Al eliminar tu cuenta borramos sus datos. Conservamos, bloqueado, lo que la ley nos obliga a guardar: los registros de pagos y fiscales hasta 5 años, y la evidencia de tus aceptaciones hasta 5 años.",
+          "Evidencia técnica de las preferencias de cookies de visitantes sin cuenta: 2 años.",
+          "Registros de seguridad: solo el tiempo necesario para investigar incidentes."
+        ] }
+      ]
+    },
+    {
+      "id": "menores",
+      "title": "Menores de edad",
+      "blocks": [
+        { "type": "p", "text": "CharBook no está dirigido a menores de 13 años y no recabamos sus datos a sabiendas; si detectamos una cuenta así, la eliminamos. Los menores de 18 años necesitan el permiso de su madre, padre o tutor. Los creadores que cobran deben ser mayores de edad." }
+      ]
+    },
+    {
+      "id": "seguridad",
+      "title": "Seguridad",
+      "blocks": [
+        { "type": "p", "text": "Usamos cifrado de contraseñas y de conexiones, sesiones con caducidad, verificación en dos pasos opcional, revisión de archivos subidos y registros de auditoría. Ningún sistema es infalible; si ocurre un incidente que afecte de forma importante tus datos, te avisaremos." }
+      ]
+    },
+    {
+      "id": "cambios",
+      "title": "Cambios a este aviso",
+      "blocks": [
+        { "type": "p", "text": "Publicamos cada versión con su fecha y conservamos las anteriores en [versiones anteriores](/privacidad/versiones). Si un cambio es relevante, te lo mostraremos al entrar y te pediremos confirmar que lo leíste." }
+      ]
+    }
+  ]
+}

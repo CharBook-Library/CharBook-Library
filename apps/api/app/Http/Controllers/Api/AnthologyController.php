@@ -47,8 +47,17 @@ class AnthologyController extends Controller
 
         $anthologies = $user->anthologies()
             ->when(! $isOwner, fn ($q) => $q->where('is_public', true))
-            ->withCount('books')
-            ->with(['books' => fn ($q) => $q->limit(4), 'user:id,name,username,avatar'])
+            // Vista PÚBLICA: conteo y portadas solo de obras públicamente visibles.
+            // El propietario conserva su vista completa (gestión). publiclyVisible()
+            // se aplica ANTES del limit(4) para que un libro oculto no ocupe una
+            // posición de portada.
+            ->withCount(['books' => fn ($q) => $q->when(! $isOwner, fn ($b) => $b->publiclyVisible())])
+            ->with([
+                'books' => fn ($q) => $q
+                    ->when(! $isOwner, fn ($b) => $b->publiclyVisible())
+                    ->limit(4),
+                'user:id,name,username,avatar',
+            ])
             ->latest('updated_at')
             ->get();
 
@@ -66,10 +75,16 @@ class AnthologyController extends Controller
             throw new AccessDeniedHttpException('Esta antología es privada.');
         }
 
-        $anthology->loadCount('books')->load([
-            'user:id,name,username,avatar',
-            'books' => fn ($q) => $q->with('author:id,name,slug'),
-        ]);
+        // Vista PÚBLICA: conteo y libros solo públicamente visibles (conservando
+        // notas y posiciones de los libros que sí son públicos). El propietario
+        // conserva su vista completa. Se preserva el 403/404 existente.
+        $anthology->loadCount(['books' => fn ($q) => $q->when(! $isOwner, fn ($b) => $b->publiclyVisible())])
+            ->load([
+                'user:id,name,username,avatar',
+                'books' => fn ($q) => $q
+                    ->when(! $isOwner, fn ($b) => $b->publiclyVisible())
+                    ->with('author:id,name,slug'),
+            ]);
 
         return (new AnthologyResource($anthology))->response();
     }

@@ -336,6 +336,7 @@ export interface SystemHealth {
   };
   failed_jobs: { total: number; jobs: FailedJobItem[]; error?: string };
   requests: {
+    instrumented: boolean;
     today: RequestDayStats;
     yesterday: RequestDayStats;
     by_day: { date: string; total: number; errors: number }[];
@@ -481,11 +482,6 @@ export const adminApi = {
     clearLogs: () =>
       apiClient
         .post<{ message: string }>("/admin/system/logs/clear")
-        .then((r) => r.data),
-
-    clearMetrics: () =>
-      apiClient
-        .post<{ message: string }>("/admin/system/metrics/clear")
         .then((r) => r.data),
 
     runFileScan: () =>

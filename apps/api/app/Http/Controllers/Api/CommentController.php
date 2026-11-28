@@ -19,8 +19,16 @@ use Illuminate\Validation\ValidationException;
  */
 class CommentController extends Controller
 {
+    /** Tope duro de respuestas devueltas por hilo sin paginar. */
+    private const MAX_REPLIES = 100;
+
     public function bookIndex(Request $request, Book $book): JsonResponse
     {
+        // Un libro no público (despublicado, oculto por moderación o en
+        // cuarentena) no puede servir su contenido satélite, y debe ser
+        // INDISTINGUIBLE de uno inexistente: 404, nunca 403 ni 200 vacío.
+        abort_if(! $book->isPubliclyReadable(), 404);
+
         return $this->list($request, $book);
     }
 
@@ -42,10 +50,28 @@ class CommentController extends Controller
     /** GET respuestas de un comentario de primer nivel. */
     public function replies(Request $request, Comment $comment): JsonResponse
     {
-        $replies = $comment->replies()->with('user')->get();
+        // Precarga roles + published_books_as_creator_exists del autor para que
+        // creator_level / is_creator del CommentResource no consulten por fila.
+        // Tope duro: un hilo con miles de respuestas no puede cargarse entero en
+        // una respuesta pública. Se conserva la forma `{data: [...]}` y el orden;
+        // `meta.truncated` avisa cuando el corte llega a morder.
+        $total = (clone $comment->replies())->toBase()->getCountForPagination();
+
+        $replies = $comment->replies()
+            ->with(['user' => fn ($q) => $q->withCreatorLevelData()])
+            ->orderBy('id') // orden estable: sin él el recorte sería arbitrario
+            ->limit(self::MAX_REPLIES)
+            ->get();
         $this->markLiked($request, $replies);
 
-        return response()->json(['data' => CommentResource::collection($replies)]);
+        return response()->json([
+            'data' => CommentResource::collection($replies),
+            'meta' => [
+                'total' => $total,
+                'limit' => self::MAX_REPLIES,
+                'truncated' => $total > self::MAX_REPLIES,
+            ],
+        ]);
     }
 
     public function destroy(Request $request, Comment $comment): JsonResponse
@@ -53,7 +79,16 @@ class CommentController extends Controller
         $user = $request->user();
         $isOwner = $comment->user_id === $user->id;
         $isAdmin = $user->hasAnyRole(['admin', 'super_admin']);
-        if (! $isOwner && ! $isAdmin) {
+        // El creador de la obra puede moderar los comentarios que recibe
+        // (sobre la obra o sobre cualquiera de sus capítulos).
+        $isWorkOwner = false;
+        $commentable = $comment->commentable;
+        if ($commentable instanceof Book) {
+            $isWorkOwner = $commentable->creator_id === $user->id;
+        } elseif ($commentable instanceof Chapter) {
+            $isWorkOwner = $commentable->book?->creator_id === $user->id;
+        }
+        if (! $isOwner && ! $isAdmin && ! $isWorkOwner) {
             abort(403, 'No puedes borrar este comentario.');
         }
 
@@ -96,7 +131,10 @@ class CommentController extends Controller
     {
         $sort = $request->query('sort') === 'newest' ? 'newest' : 'top';
 
-        $query = $commentable->comments()->whereNull('parent_id')->with('user');
+        // Precarga roles + published_books_as_creator_exists del autor para que
+        // creator_level / is_creator del CommentResource no consulten por fila.
+        $query = $commentable->comments()->whereNull('parent_id')
+            ->with(['user' => fn ($q) => $q->withCreatorLevelData()]);
         $query = $sort === 'newest'
             ? $query->orderByDesc('created_at')
             : $query->orderByDesc('likes_count')->orderByDesc('created_at');

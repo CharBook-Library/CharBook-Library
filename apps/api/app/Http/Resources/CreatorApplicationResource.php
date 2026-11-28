@@ -48,9 +48,13 @@ class CreatorApplicationResource extends JsonResource
                 'email' => $this->user->email,
                 'avatar' => $this->user->avatar,
                 'created_at' => $this->user->created_at?->toIso8601String(),
-                'reviews_count' => $this->user->reviews()->count(),
-                'anthologies_count' => $this->user->anthologies()->count(),
-                'followers_count' => $this->user->followers()->count(),
+                // Prefiere los conteos precargados por withCount (listados admin);
+                // si no están (recurso individual sin precarga) cae al count() en
+                // vivo — mismo valor exacto, nunca un cero silencioso. `?? ` solo
+                // dispara con null (un 0 real de withCount se conserva tal cual).
+                'reviews_count' => $this->user->reviews_count ?? $this->user->reviews()->count(),
+                'anthologies_count' => $this->user->anthologies_count ?? $this->user->anthologies()->count(),
+                'followers_count' => $this->user->followers_count ?? $this->user->followers()->count(),
                 'creator_status' => $this->user->creator_status ?? 'none',
                 'creator_tier' => $this->user->creator_tier ?? 'none',
                 'creator_level' => $this->user->creator_level,

@@ -3,8 +3,14 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\CreatorWallet;
+use App\Models\ManualEntitlement;
 use App\Models\User;
+use App\Services\AccountStatusService;
+use App\Services\CreatorLedgerService;
+use App\Services\PayoutService;
 use App\Services\PlatformSettings;
+use App\Services\UnlockService;
 use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -30,7 +36,10 @@ class UserAdminController extends Controller
     {
         $query = User::query()
             ->withCount(['reviews', 'favorites'])
-            ->with('roles:id,name');
+            ->with('roles:id,name')
+            // Precarga published_books_as_creator_exists (roles ya cargados) para
+            // que creator_level no consulte por fila.
+            ->withCreatorLevelData();
 
         if ($search = $request->input('search')) {
             $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $search) . '%';
@@ -45,9 +54,25 @@ class UserAdminController extends Controller
             $query->whereHas('roles', fn($q) => $q->where('name', $role));
         }
 
+        if ($accountStatus = $request->input('account_status')) {
+            abort_unless(in_array($accountStatus, User::ACCOUNT_STATUSES, true), 422, 'Estado de cuenta no permitido.');
+            $query->where('account_status', $accountStatus);
+        }
+
         $query->latest('created_at');
 
         $users = $query->paginate(25)->withQueryString();
+
+        $actor = $request->user();
+        $showGems = (bool) $actor?->hasRole('super_admin');
+        $accountStatus = app(AccountStatusService::class);
+        $wallets = $showGems
+            ? CreatorWallet::whereIn('user_id', $users->getCollection()->pluck('id'))
+                ->get(['user_id', 'available_coins', 'pending_coins'])
+                ->keyBy('user_id')
+            : collect();
+        $settlement = $showGems ? app(PayoutService::class)->settlement() : null;
+        $unlocks = app(UnlockService::class);
 
         return response()->json([
             'data' => $users->map(fn(User $u) => [
@@ -63,15 +88,35 @@ class UserAdminController extends Controller
                 'creator_tier' => $u->creator_tier ?? 'none',
                 'creator_level' => $u->creator_level,
                 'subscription_tier' => $u->subscription_tier ?? 'free',
+                'plan' => $unlocks->activePlan($u) ?? 'free',
+                'membership_gift' => $this->currentMembershipGift($u),
+                'account_status' => $u->account_status ?? User::ACCOUNT_ACTIVE,
+                'account_status_changed_at' => $u->account_status_changed_at?->toIso8601String(),
+                'account_status_expires_at' => $u->account_status_expires_at?->toIso8601String(),
                 'roles' => $u->roles->pluck('name'),
                 'reviews_count' => $u->reviews_count ?? 0,
                 'favorites_count' => $u->favorites_count ?? 0,
+                'creator_gems' => $showGems && $u->creator_status === 'approved' && $u->roles->contains('name', 'creator')
+                    ? [
+                        'available' => (int) ($wallets->get($u->id)?->available_coins ?? 0),
+                        'pending' => (int) ($wallets->get($u->id)?->pending_coins ?? 0),
+                        'can_receive' => $u->id !== $actor->id
+                            && $accountStatus->snapshot($u)['account_status'] === User::ACCOUNT_ACTIVE,
+                    ]
+                    : null,
             ]),
             'meta' => [
                 'current_page' => $users->currentPage(),
                 'last_page' => $users->lastPage(),
                 'per_page' => $users->perPage(),
                 'total' => $users->total(),
+                'gems' => $settlement
+                    ? [
+                        'usd_per_gem' => (float) PlatformSettings::get('creator.coin_to_usd'),
+                        'currency' => $settlement['currency'],
+                        'exchange_rate' => $settlement['rate'],
+                    ]
+                    : null,
             ],
         ]);
     }
@@ -99,6 +144,11 @@ class UserAdminController extends Controller
                 'creator_tier' => $user->creator_tier ?? 'none',
                 'creator_level' => $user->creator_level,
                 'subscription_tier' => $user->subscription_tier ?? 'free',
+                'account_status' => $user->account_status ?? User::ACCOUNT_ACTIVE,
+                'account_status_reason' => $user->account_status_reason,
+                'account_status_changed_at' => $user->account_status_changed_at?->toIso8601String(),
+                'account_status_expires_at' => $user->account_status_expires_at?->toIso8601String(),
+                'account_status_changed_by' => $user->account_status_changed_by,
                 'roles' => $user->roles->pluck('name'),
                 'created_at' => $user->created_at?->toIso8601String(),
                 'stats' => [
@@ -167,6 +217,16 @@ class UserAdminController extends Controller
 
         $user->load('roles:id,name');
 
+        \App\Services\AuditLogger::log(
+            $request,
+            'user.roles_change',
+            entityType: 'user',
+            entityId: $user->id,
+            entityLabel: $user->name,
+            reason: "{$data['action']} rol '{$data['role']}'",
+            after: ['roles' => $user->roles->pluck('name')->all()],
+        );
+
         return response()->json([
             'roles' => $user->roles->pluck('name'),
             'message' => $data['action'] === 'assign'
@@ -186,6 +246,10 @@ class UserAdminController extends Controller
      */
     public function updateCreatorTier(Request $request, User $user): JsonResponse
     {
+        if (! $request->user()->hasRole('super_admin')) {
+            return response()->json(['message' => 'Solo super admin puede cambiar el nivel económico.'], 403);
+        }
+
         $data = $request->validate([
             'level' => 'required_without:tier|in:none,basic,verified,featured',
             'tier' => 'required_without:level|in:none,featured',
@@ -220,31 +284,60 @@ class UserAdminController extends Controller
         ]);
     }
 
-    public function updateMembership(Request $request, User $user): JsonResponse
+    private function currentMembershipGift(User $user): ?array
     {
-        $actor = $request->user();
-        if (! $actor->hasRole('super_admin')) {
-            return response()->json(['message' => 'Solo super admin puede otorgar membresias.'], 403);
-        }
+        $gift = $user->activeManualEntitlements
+            ->sortByDesc(fn (ManualEntitlement $gift) => $gift->ends_at?->getTimestamp() ?? 0)
+            ->first();
 
+        return $gift
+            ? [
+                'id' => $gift->id,
+                'plan' => $gift->plan,
+                'starts_at' => $gift->starts_at?->toIso8601String(),
+                'ends_at' => $gift->ends_at?->toIso8601String(),
+            ]
+            : null;
+    }
+
+    public function updateAccountStatus(
+        Request $request,
+        User $user,
+        AccountStatusService $accountStatus,
+    ): JsonResponse {
         $data = $request->validate([
-            'tier' => 'required|in:free,premium,premium_plus',
+            'status' => ['required', 'string', \Illuminate\Validation\Rule::in(User::ACCOUNT_STATUSES)],
+            'reason' => ['required', 'string', 'min:3', 'max:1000'],
+            'suspended_until' => ['nullable', 'date', 'after:now'],
         ]);
 
-        $user->forceFill([
-            'subscription_tier' => $data['tier'],
-            'subscription_ends_at' => null,
-        ])->save();
-
-        $label = match ($data['tier']) {
-            'premium_plus' => 'Premium Plus',
-            'premium' => 'Premium',
-            default => 'Gratis',
-        };
+        $updated = $accountStatus->changeStatus(
+            $request,
+            $request->user(),
+            $user,
+            $data['status'],
+            trim($data['reason']),
+            isset($data['suspended_until'])
+                ? \Illuminate\Support\Carbon::parse($data['suspended_until'])
+                : null,
+        );
 
         return response()->json([
-            'subscription_tier' => $user->subscription_tier,
-            'message' => "Membresia actualizada a {$label}.",
+            'account_status' => $updated->account_status,
+            'account_status_reason' => $updated->account_status_reason,
+            'account_status_changed_at' => $updated->account_status_changed_at?->toIso8601String(),
+            'account_status_expires_at' => $updated->account_status_expires_at?->toIso8601String(),
+            'account_status_changed_by' => $updated->accountStatusChangedBy
+                ? [
+                    'id' => $updated->accountStatusChangedBy->id,
+                    'name' => $updated->accountStatusChangedBy->name,
+                ]
+                : null,
+            'message' => match ($updated->account_status) {
+                User::ACCOUNT_ACTIVE => 'Cuenta reactivada.',
+                User::ACCOUNT_BANNED => 'Cuenta inhabilitada.',
+                default => 'Cuenta suspendida.',
+            },
         ]);
     }
 
@@ -256,9 +349,11 @@ class UserAdminController extends Controller
         }
 
         $data = $request->validate([
-            'currency' => 'required|in:premium',
+            'currency' => 'required|in:reward',
             'amount' => 'required|integer|min:1|max:100000',
             'reason' => 'nullable|string|max:240',
+        ], [
+            'currency.in' => 'Los regalos se envían como CharCoins de regalo: no generan pagos a creadores.',
         ]);
 
         $amount = (int) $data['amount'];
@@ -282,7 +377,84 @@ class UserAdminController extends Controller
             'currency' => $currency,
             'amount' => $amount,
             'balance_after' => $transaction->balance_after,
-            'message' => "{$amount} CharCoins Premium enviados a {$user->name}.",
+            'message' => "{$amount} CharCoins de regalo enviados a {$user->name}.",
+        ]);
+    }
+
+    public function grantGems(Request $request, User $user): JsonResponse
+    {
+        $actor = $request->user();
+        if (! $actor->hasRole('super_admin')) {
+            return response()->json(['message' => 'Solo super admin puede enviar CharGemas.'], 403);
+        }
+
+        $data = $request->validate([
+            'amount' => 'required|integer|min:1|max:100000',
+            'reason' => 'required|string|min:3|max:240',
+            'idempotency_key' => 'required|uuid',
+        ], [
+            'amount.min' => 'Envía al menos 1 CharGema.',
+            'amount.max' => 'Puedes enviar hasta 100,000 CharGemas por envío.',
+            'reason.required' => 'Escribe el motivo del envío.',
+            'reason.min' => 'El motivo debe tener al menos 3 caracteres.',
+        ]);
+
+        if ($user->id === $actor->id) {
+            return response()->json(['message' => 'No puedes enviarte CharGemas a ti mismo.'], 422);
+        }
+
+        if (! $user->isCreator()) {
+            return response()->json(['message' => 'Solo puedes enviar CharGemas a creadores.'], 422);
+        }
+
+        if (app(AccountStatusService::class)->effectiveStatus($user) !== User::ACCOUNT_ACTIVE) {
+            return response()->json(['message' => 'La cuenta de este creador no está activa.'], 422);
+        }
+
+        $amount = (int) $data['amount'];
+        $reason = trim($data['reason']);
+
+        $transaction = app(CreatorLedgerService::class)->creditAdminGrant(
+            $user->id,
+            $amount,
+            'admin-gems:' . $actor->id . ':' . $user->id . ':' . strtolower($data['idempotency_key']),
+            [
+                'admin_id' => $actor->id,
+                'reason' => $reason,
+                'source' => 'admin_users_panel',
+            ],
+        );
+
+        $wallet = CreatorWallet::where('user_id', $user->id)->first();
+        $usd = round($amount * (float) PlatformSettings::get('creator.coin_to_usd'), 2);
+
+        if ($transaction->wasRecentlyCreated) {
+            \App\Services\AuditLogger::log(
+                $request,
+                'user.gems_grant',
+                entityType: 'user',
+                entityId: $user->id,
+                entityLabel: $user->name,
+                reason: $reason,
+                after: [
+                    'amount' => $amount,
+                    'usd' => $usd,
+                    'transaction_id' => $transaction->id,
+                    'available_gems' => (int) ($wallet?->available_coins ?? 0),
+                ],
+            );
+        }
+
+        return response()->json([
+            'transaction_id' => $transaction->id,
+            'amount' => $amount,
+            'usd_value' => $usd,
+            'creator_gems' => [
+                'available' => (int) ($wallet?->available_coins ?? 0),
+                'pending' => (int) ($wallet?->pending_coins ?? 0),
+            ],
+            'duplicate' => ! $transaction->wasRecentlyCreated,
+            'message' => number_format($amount) . ' CharGemas (' . number_format($usd, 2) . " USD) enviadas a {$user->name}.",
         ]);
     }
 }

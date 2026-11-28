@@ -15,7 +15,7 @@ interface CatalogPageProps {
     search?: string;
     category?: string;
     author?: string;
-    access_type?: "free" | "premium";
+    access_type?: "free" | "premium" | "paid";
     language?: string;
     sort?: BookListParams["sort"];
     page?: string;
@@ -76,7 +76,7 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
 
       {/* Grid de libros */}
       {booksRes.data.length === 0 ? (
-        <EmptyState />
+        <EmptyState paid={params.access_type === "paid"} />
       ) : (
         <>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 md:gap-6 lg:grid-cols-5 xl:grid-cols-6">
@@ -96,13 +96,14 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
   );
 }
 
-function EmptyState() {
+function EmptyState({ paid }: { paid: boolean }) {
   return (
     <div className="rounded-2xl border border-dashed border-border/60 bg-card/50 py-20 text-center">
-      <p className="font-serif text-2xl font-bold">Sin resultados</p>
+      <p className="font-serif text-2xl font-bold">{paid ? "Aún no hay obras de pago" : "Sin resultados"}</p>
       <p className="mx-auto mt-2 max-w-sm text-muted-foreground">
-        No encontramos libros con esos criterios. Intenta cambiar los filtros o
-        la búsqueda.
+        {paid
+          ? "Cuando los creadores publiquen obras de pago, aparecerán aquí."
+          : "No encontramos libros con esos criterios. Intenta cambiar los filtros o la búsqueda."}
       </p>
     </div>
   );

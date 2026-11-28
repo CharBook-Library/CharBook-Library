@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useEntitlements } from "@/hooks/use-entitlements";
-import { AiAudiobookButton, AiSummaryButton } from "@/components/reader/ai-audiobook-button";
+import { AiAudiobookButton } from "@/components/reader/ai-audiobook-button";
+import { ReaderSummaryButton } from "@/components/reader/ai-summary";
 
 // ───────── Tipos públicos ─────────
 export interface ReaderTocItem {
@@ -44,6 +45,7 @@ interface Props {
    * selector de modo de lectura (continuo / doble página) y usa ancho completo.
    */
   mediaMode?: boolean;
+  summary?: { chapterNumber: number; allowed: boolean };
   /** Contenido principal (HTML/JSX del capítulo). */
   children: React.ReactNode;
 }
@@ -117,7 +119,7 @@ function savePrefs(p: ReaderPrefs) {
 export function PremiumReader({
   bookSlug, title, subtitle, chapterLabel,
   toc = [], backHref, prevHref, nextHref,
-  plainText, mediaMode = false, children,
+  plainText, mediaMode = false, summary, children,
 }: Props) {
   const router = useRouter();
   // === Estado de UI ===
@@ -248,14 +250,14 @@ export function PremiumReader({
   // === Zoom con Ctrl+rueda ===
   useEffect(() => {
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (mediaMode || (!e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
       const delta = e.deltaY > 0 ? -5 : 5;
       updatePrefs({ fontSize: Math.max(80, Math.min(160, prefs.fontSize + delta)) });
     };
     window.addEventListener("wheel", onWheel, { passive: false });
     return () => window.removeEventListener("wheel", onWheel);
-  }, [prefs.fontSize]);
+  }, [prefs.fontSize, mediaMode]);
 
   // === Fullscreen ===
   const toggleFullscreen = () => {
@@ -389,6 +391,13 @@ export function PremiumReader({
             >
               <ListOrdered className="h-4 w-4" />
             </button>
+            {summary && (
+              <ReaderSummaryButton
+                target={{ kind: "chapter", slug: bookSlug, number: summary.chapterNumber }}
+                allowed={summary.allowed}
+                className={cn("h-9 shrink-0 rounded-md px-2 text-xs hover:bg-accent/40", themeStyles.muted)}
+              />
+            )}
             <div className="ml-2 min-w-0">
               <p className={cn("text-[10px] uppercase tracking-wider", themeStyles.muted)}>
                 {chapterLabel ?? "Leyendo"}
@@ -413,9 +422,8 @@ export function PremiumReader({
             <ToolbarBtn icon={bookmarked ? BookmarkCheck : Bookmark} label="Marcador" onClick={toggleBookmark} active={bookmarked} muted={themeStyles.muted} />
             <ToolbarBtn icon={Heart} label="Favorito" onClick={toggleFav} active={favorited} muted={themeStyles.muted} className={favorited ? "text-rose-500" : ""} />
             <ToolbarBtn icon={MessageSquare} label="Comentarios" onClick={() => setCommentsOpen(true)} muted={themeStyles.muted} />
-            {/* Audiolibro IA + Resumen IA (Premium Plus) — placeholders, sin motor real aún. */}
+            {/* Audiolibro IA (Premium Plus) — placeholder, sin motor real aún. */}
             <AiAudiobookButton muted={themeStyles.muted} />
-            <AiSummaryButton muted={themeStyles.muted} />
             <div className={cn("mx-1 hidden h-5 w-px md:block", themeStyles.border.replace("border-", "bg-"))} />
             {/* Modo de lectura (solo para PDF/imágenes): continuo ↔ doble página */}
             {mediaMode && (

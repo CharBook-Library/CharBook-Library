@@ -5,11 +5,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { BookOpen, ArrowLeft, Mail, Lock, KeyRound, Loader2, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, Mail, Lock, KeyRound, Loader2, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authApi } from "@/lib/api-auth";
 
 type Step = "email" | "code" | "done";
+
+type ApiFailure = { response?: { data?: { message?: string; errors?: Record<string, string[]> } } };
+
+function firstApiError(err: ApiFailure): string | undefined {
+  const errors = err.response?.data?.errors;
+  const first = errors ? Object.values(errors)[0] : null;
+  return first?.[0] ?? err.response?.data?.message;
+}
 
 export default function RecoverPasswordPage() {
   const router = useRouter();
@@ -21,9 +29,12 @@ export default function RecoverPasswordPage() {
 
   const requestCode = useMutation({
     mutationFn: () => authApi.forgotPassword(email.trim().toLowerCase()),
-    onSuccess: (r: any) => {
+    onSuccess: (r) => {
       toast.success(r.message);
       setStep("code");
+    },
+    onError: (err: ApiFailure) => {
+      toast.error(firstApiError(err) ?? "No pudimos enviar el código. Inténtalo de nuevo en un momento.");
     },
   });
 
@@ -38,9 +49,9 @@ export default function RecoverPasswordPage() {
       setStep("done");
       toast.success("Contraseña restablecida.");
     },
-    onError: (err: any) => {
-      const e = err.response?.data?.errors;
-      const first = e ? Object.values(e)[0] as string[] : null;
+    onError: (err: ApiFailure) => {
+      const errors = err.response?.data?.errors;
+      const first = errors ? Object.values(errors)[0] : null;
       toast.error(first?.[0] ?? "Código incorrecto o expirado.");
     },
   });
@@ -71,7 +82,8 @@ export default function RecoverPasswordPage() {
               <div className="relative">
                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-                  placeholder="tucorreo@ejemplo.com" className={inputCls} autoFocus />
+                  placeholder="tucorreo@ejemplo.com" className={inputCls} autoFocus
+                  autoComplete="email" aria-label="Correo electrónico" />
               </div>
               <Button type="submit" size="lg" className="w-full" disabled={requestCode.isPending}>
                 {requestCode.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Enviar código"}
@@ -91,19 +103,22 @@ export default function RecoverPasswordPage() {
             <form onSubmit={(e) => { e.preventDefault(); reset.mutate(); }} className="space-y-3">
               <input type="text" required value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="000000" className={`${inputCls} text-center tracking-[0.5em] text-lg`} autoFocus />
+                placeholder="000000" className={`${inputCls} text-center tracking-[0.5em] text-lg`} autoFocus
+                inputMode="numeric" autoComplete="one-time-code" aria-label="Código de 6 dígitos" />
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Nueva contraseña" className={`${inputCls} pl-10`} />
+                  placeholder="Nueva contraseña" className={`${inputCls} pl-10`}
+                  autoComplete="new-password" aria-label="Nueva contraseña" />
               </div>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <input type="password" required value={confirm} onChange={(e) => setConfirm(e.target.value)}
-                  placeholder="Repite la nueva contraseña" className={`${inputCls} pl-10`} />
+                  placeholder="Repite la nueva contraseña" className={`${inputCls} pl-10`}
+                  autoComplete="new-password" aria-label="Repite la nueva contraseña" />
               </div>
               {confirm && password !== confirm && (
-                <p className="text-[11px] text-destructive px-1">Las contraseñas no coinciden.</p>
+                <p role="alert" className="text-[11px] text-destructive px-1">Las contraseñas no coinciden.</p>
               )}
               <Button type="submit" size="lg" className="w-full"
                 disabled={reset.isPending || code.length !== 6 || password.length < 8 || password !== confirm}>

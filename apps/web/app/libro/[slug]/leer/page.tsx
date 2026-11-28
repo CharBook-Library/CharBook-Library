@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, isApiNotFound } from "@/lib/api";
 import { BookViewTracker } from "@/components/book/book-view-tracker";
 import { ComicViewer } from "./comic-viewer";
 import { ComicPdfViewer } from "./comic-pdf-viewer";
@@ -13,8 +13,9 @@ export async function generateMetadata({ params }: PageProps) {
   try {
     const res = await api.books.pages(slug);
     return { title: `${res.book.title} — Lector` };
-  } catch {
-    return { title: "Lector" };
+  } catch (error) {
+    if (isApiNotFound(error)) return { title: "Lector" };
+    throw error;
   }
 }
 
@@ -24,8 +25,9 @@ export default async function ReadPage({ params }: PageProps) {
   let res;
   try {
     res = await api.books.pages(slug);
-  } catch {
-    notFound();
+  } catch (error) {
+    if (isApiNotFound(error)) notFound();
+    throw error;
   }
 
   if (res.book.work_format !== "comic") {

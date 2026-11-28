@@ -11,6 +11,10 @@ import {
   Clock3,
   Coins,
   Crown,
+  Gem,
+  Gift,
+  History,
+  Receipt,
   Search,
   Shield,
   ShieldCheck,
@@ -44,11 +48,14 @@ import {
 import {
   staffApi,
   type AdminAccountStatus,
+  type AdminMembershipGift,
   type AdminUserListItem,
+  type GiftPlan,
 } from "@/lib/api-creator";
 import { useAuth } from "@/hooks/use-auth";
+import { UserTransactionsDialog } from "@/components/admin/user-transactions-dialog";
 
-const ALL_ROLES = ["super_admin", "admin", "moderator", "creator", "reader"] as const;
+const ALL_ROLES =["super_admin", "admin", "moderator", "creator", "reader"] as const;
 
 const ROLE_META: Record<string, { label: string; color: string }> = {
   super_admin: { label: "Super Admin", color: "bg-red-500/20 text-red-400 border-red-500/40" },
@@ -95,6 +102,52 @@ function formatAccountDate(value: string | null) {
   return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())} UTC`;
 }
 
+function formatGiftDate(value: string | null) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()}`;
+}
+
+const GIFT_DURATIONS = [7, 30, 90, 180] as const;
+
+const GIFT_PLAN_OPTIONS: { plan: GiftPlan; icon: typeof Crown }[] = [
+  { plan: "premium", icon: Crown },
+  { plan: "premium_plus", icon: Sparkles },
+];
+
+const GIFT_STATUS_META: Record<AdminMembershipGift["status"], { label: string; color: string }> = {
+  active: { label: "Vigente", color: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" },
+  scheduled: { label: "Programado", color: "border-sky-500/40 bg-sky-500/15 text-sky-300" },
+  expired: { label: "Vencido", color: "border-border/60 bg-muted text-muted-foreground" },
+  revoked: { label: "Revocado", color: "border-red-500/40 bg-red-500/15 text-red-300" },
+  invalid: { label: "Inválido", color: "border-red-500/40 bg-red-500/15 text-red-300" },
+};
+
+const GEM_QUICK_AMOUNTS = [100, 500, 1000, 2500] as const;
+const GEM_MAX_PER_SEND = 100000;
+
+function newIdempotencyKey() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function formatGems(value: number) {
+  return value.toLocaleString("es-MX");
+}
+
+function formatMoney(value: number, currency: string) {
+  return `$${value.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency.toUpperCase()}`;
+}
+
 function futureDateInput(hours = 24) {
   const date = new Date(Date.now() + hours * 60 * 60 * 1000);
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
@@ -115,6 +168,10 @@ function apiFailureMessage(error: ApiFailure, fallback: string) {
   return firstValidation ?? error.response?.data?.message ?? fallback;
 }
 
+type GemsFailure = ApiFailure & { response?: { status?: number } };
+
+type UnconfirmedGemSend = { key: string; amount: string; reason: string };
+
 export default function AdminUsersPage() {
   const queryClient = useQueryClient();
   const { isSuperAdmin, user: authUser } = useAuth();
@@ -128,6 +185,19 @@ export default function AdminUsersPage() {
   const [suspendedUntil, setSuspendedUntil] = useState("");
   const [accountReason, setAccountReason] = useState("");
   const [accountConfirmed, setAccountConfirmed] = useState(false);
+  const [gemsDialog, setGemsDialog] = useState<AdminUserListItem | null>(null);
+  const [gemAmount, setGemAmount] = useState("");
+  const [gemReason, setGemReason] = useState("");
+  const [gemConfirmed, setGemConfirmed] = useState(false);
+  const [gemKey, setGemKey] = useState("");
+  const [unconfirmedGems, setUnconfirmedGems] = useState<Record<number, UnconfirmedGemSend>>({});
+  const [transactionsUser, setTransactionsUser] = useState<AdminUserListItem | null>(null);
+  const [membershipDialog, setMembershipDialog] = useState<AdminUserListItem | null>(null);
+  const [giftPlan, setGiftPlan] = useState<GiftPlan>("premium");
+  const [giftDays, setGiftDays] = useState<number>(30);
+  const [giftReason, setGiftReason] = useState("");
+  const [revokeReason, setRevokeReason] = useState("");
+  const [giftOpenedAt, setGiftOpenedAt] = useState(0);
 
   const { data, isLoading } = useQuery({
     queryKey: ["admin-users", { search, role, accountFilter, page }],
@@ -158,16 +228,77 @@ export default function AdminUsersPage() {
       toast.error(e.response?.data?.message ?? "No se pudo actualizar el nivel"),
   });
 
-  const membershipMutation = useMutation({
-    mutationFn: ({ userId, tier }: { userId: number; tier: "free" | "premium" | "premium_plus" }) =>
-      staffApi.users.setMembership(userId, tier),
-    onSuccess: (res) => {
-      toast.success(res.message);
-      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
-    },
-    onError: (e: { response?: { data?: { message?: string } } }) =>
-      toast.error(e.response?.data?.message ?? "No se pudo actualizar la membresia"),
+  const membershipTarget = membershipDialog
+    ? data?.data.find((candidate) => candidate.id === membershipDialog.id) ?? membershipDialog
+    : null;
+
+  const { data: giftHistory, isLoading: giftHistoryLoading } = useQuery({
+    queryKey: ["admin-membership-gifts", membershipDialog?.id],
+    queryFn: () => staffApi.users.membershipGifts(membershipDialog?.id ?? 0),
+    enabled: membershipDialog !== null && isSuperAdmin,
   });
+
+  const activeGift =
+    giftHistory?.data.find((gift) => gift.status === "active") ?? null;
+  const currentGift = activeGift ?? membershipTarget?.membership_gift ?? null;
+
+  const refreshMembership = (userId: number) => {
+    queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+    queryClient.invalidateQueries({ queryKey: ["admin-membership-gifts", userId] });
+  };
+
+  const grantGiftMutation = useMutation({
+    mutationFn: ({ userId, plan, days, reason }: { userId: number; plan: GiftPlan; days: number; reason: string }) =>
+      staffApi.users.grantMembershipGift(userId, { plan, days, reason }),
+    onSuccess: (res, variables) => {
+      toast.success(res.message);
+      setGiftReason("");
+      refreshMembership(variables.userId);
+    },
+    onError: (error: ApiFailure) =>
+      toast.error(apiFailureMessage(error, "No se pudo regalar la membresía")),
+  });
+
+  const revokeGiftMutation = useMutation({
+    mutationFn: ({ userId, giftId, reason }: { userId: number; giftId: number; reason: string }) =>
+      staffApi.users.revokeMembershipGift(userId, giftId, reason),
+    onSuccess: (res, variables) => {
+      toast.success(res.message);
+      setRevokeReason("");
+      refreshMembership(variables.userId);
+    },
+    onError: (error: ApiFailure) =>
+      toast.error(apiFailureMessage(error, "No se pudo revocar el regalo")),
+  });
+
+  const openMembershipDialog = (target: AdminUserListItem) => {
+    setMembershipDialog(target);
+    setGiftOpenedAt(Date.now());
+    setGiftPlan("premium");
+    setGiftDays(30);
+    setGiftReason("");
+    setRevokeReason("");
+  };
+
+  const submitGift = () => {
+    if (!membershipDialog || grantGiftMutation.isPending) return;
+    const reason = giftReason.trim();
+    if (reason.length < 3) {
+      toast.error("Escribe un motivo de al menos 3 caracteres.");
+      return;
+    }
+    grantGiftMutation.mutate({ userId: membershipDialog.id, plan: giftPlan, days: giftDays, reason });
+  };
+
+  const submitRevoke = () => {
+    if (!membershipDialog || !currentGift || revokeGiftMutation.isPending) return;
+    const reason = revokeReason.trim();
+    if (reason.length < 3) {
+      toast.error("Escribe un motivo de al menos 3 caracteres.");
+      return;
+    }
+    revokeGiftMutation.mutate({ userId: membershipDialog.id, giftId: currentGift.id, reason });
+  };
 
   const coinsMutation = useMutation({
     mutationFn: ({
@@ -178,7 +309,7 @@ export default function AdminUsersPage() {
     }: {
       userId: number;
       amount: number;
-      currency: "premium";
+      currency: "reward";
       reason?: string;
     }) => staffApi.users.grantCoins(userId, { amount, currency, reason }),
     onSuccess: (res) => {
@@ -187,6 +318,63 @@ export default function AdminUsersPage() {
     },
     onError: (e: { response?: { data?: { message?: string } } }) =>
       toast.error(e.response?.data?.message ?? "No se pudieron enviar los CharCoins"),
+  });
+
+  const forgetUnconfirmedGems = (userId: number) => {
+    setUnconfirmedGems((current) => {
+      if (!(userId in current)) return current;
+      const next = { ...current };
+      delete next[userId];
+      return next;
+    });
+  };
+
+  const gemsMutation = useMutation({
+    mutationFn: ({
+      userId,
+      amount,
+      reason,
+      idempotencyKey,
+    }: {
+      userId: number;
+      amount: number;
+      reason: string;
+      idempotencyKey: string;
+    }) => staffApi.users.grantGems(userId, { amount, reason, idempotency_key: idempotencyKey }),
+    onSuccess: (res, variables) => {
+      if (res.duplicate) {
+        toast.info("Ese envío ya estaba hecho; no se mandaron gemas de nuevo.");
+      } else {
+        toast.success(res.message);
+      }
+      forgetUnconfirmedGems(variables.userId);
+      setGemsDialog(null);
+      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+    },
+    onError: (error: GemsFailure, variables) => {
+      const status = error.response?.status;
+      if (status === undefined || status >= 500) {
+        setUnconfirmedGems((current) => ({
+          ...current,
+          [variables.userId]: {
+            key: variables.idempotencyKey,
+            amount: String(variables.amount),
+            reason: variables.reason,
+          },
+        }));
+        setGemConfirmed(false);
+        toast.error(
+          "No pudimos confirmar si el envío se hizo. Pulsa Enviar otra vez sin cambiar nada: si ya se hizo, no se duplicará."
+        );
+      } else if (error.response?.data?.errors?.idempotency_key) {
+        forgetUnconfirmedGems(variables.userId);
+        setGemsDialog(null);
+        toast.error("Un intento anterior ya envió CharGemas a este creador. Revisa su saldo antes de volver a enviar.");
+      } else {
+        toast.error(apiFailureMessage(error, "No se pudieron enviar las CharGemas"));
+      }
+      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+    },
   });
 
   const accountMutation = useMutation({
@@ -250,10 +438,68 @@ export default function AdminUsersPage() {
     });
   };
 
+  const gemRates = data?.meta.gems ?? null;
+  const gemsTarget = gemsDialog
+    ? data?.data.find((candidate) => candidate.id === gemsDialog.id) ?? gemsDialog
+    : null;
+  const parsedGemAmount = /^\d+$/.test(gemAmount.trim()) ? Number(gemAmount.trim()) : Number.NaN;
+  const gemAmountValid =
+    Number.isInteger(parsedGemAmount) && parsedGemAmount >= 1 && parsedGemAmount <= GEM_MAX_PER_SEND;
+  const gemUsd = gemAmountValid && gemRates ? parsedGemAmount * gemRates.usd_per_gem : null;
+  const gemLocal =
+    gemUsd !== null && gemRates?.exchange_rate && gemRates.currency !== "usd"
+      ? Math.floor(gemUsd * gemRates.exchange_rate * 100 + 1e-6) / 100
+      : null;
+  const gemValueLabel =
+    gemUsd === null
+      ? null
+      : `Equivale a ${formatMoney(gemUsd, "usd")}${
+          gemLocal !== null && gemRates ? ` · ${formatMoney(gemLocal, gemRates.currency)}` : ""
+        }`;
+  const gemCanReceive = gemsTarget?.creator_gems?.can_receive ?? false;
+  const gemUnconfirmed = gemsDialog !== null && unconfirmedGems[gemsDialog.id] !== undefined;
+  const gemAmountError = gemAmount.trim() !== "" && !gemAmountValid;
+  const gemReasonError = gemReason.length > 0 && gemReason.trim().length < 3;
+
+  const openGemsDialog = (target: AdminUserListItem) => {
+    const pending = unconfirmedGems[target.id];
+    setGemsDialog(target);
+    setGemAmount(pending?.amount ?? "");
+    setGemReason(pending?.reason ?? "");
+    setGemConfirmed(false);
+    setGemKey(pending?.key ?? newIdempotencyKey());
+  };
+
+  const chooseGemAmount = (value: string) => {
+    if (gemUnconfirmed) return;
+    setGemAmount(value);
+    setGemConfirmed(false);
+  };
+
+  const submitGems = () => {
+    if (!gemsDialog || !gemConfirmed || !gemCanReceive || gemsMutation.isPending) return;
+    if (!gemAmountValid) {
+      toast.error("Escribe una cantidad entre 1 y 100,000 CharGemas.");
+      return;
+    }
+    const reason = gemReason.trim();
+    if (reason.length < 3) {
+      toast.error("Escribe un motivo de al menos 3 caracteres.");
+      return;
+    }
+
+    gemsMutation.mutate({
+      userId: gemsDialog.id,
+      amount: parsedGemAmount,
+      reason,
+      idempotencyKey: gemKey,
+    });
+  };
+
   const sendCoins = (
     userId: number,
     amount: number,
-    currency: "premium",
+    currency: "reward",
     reason = "admin_quick_grant"
   ) => {
     if (!Number.isInteger(amount) || amount < 1 || amount > 100000) {
@@ -265,7 +511,7 @@ export default function AdminUsersPage() {
   };
 
   const promptCustomCoins = (userId: number) => {
-    const raw = window.prompt("Cantidad de CharCoins Premium a enviar");
+    const raw = window.prompt("Cantidad de CharCoins de regalo a enviar (cubren hasta la mitad de cada compra y no generan pagos a creadores)");
     if (raw === null) return;
 
     const amount = Number(raw.trim());
@@ -275,7 +521,7 @@ export default function AdminUsersPage() {
     }
 
     const reason = window.prompt("Motivo interno opcional")?.trim();
-    sendCoins(userId, amount, "premium", reason || "admin_custom_grant");
+    sendCoins(userId, amount, "reward", reason || "admin_custom_grant");
   };
 
   return (
@@ -355,9 +601,15 @@ export default function AdminUsersPage() {
                     {u.username && (
                       <span className="text-xs text-muted-foreground">@{u.username}</span>
                     )}
-                    <Badge className={`text-[10px] border ${MEMBERSHIP_META[u.subscription_tier ?? "free"]?.color ?? MEMBERSHIP_META.free.color}`}>
-                      {MEMBERSHIP_META[u.subscription_tier ?? "free"]?.label ?? "Gratis"}
+                    <Badge className={`text-[10px] border ${MEMBERSHIP_META[u.plan ?? "free"]?.color ?? MEMBERSHIP_META.free.color}`}>
+                      {MEMBERSHIP_META[u.plan ?? "free"]?.label ?? "Gratis"}
                     </Badge>
+                    {u.membership_gift && (
+                      <Badge className="text-[10px] border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
+                        <Gift className="mr-1 h-3 w-3" aria-hidden="true" />
+                        Regalo hasta {formatGiftDate(u.membership_gift.ends_at)}
+                      </Badge>
+                    )}
                     <Badge className={`text-[10px] border ${ACCOUNT_STATUS_META[u.account_status].color}`}>
                       {ACCOUNT_STATUS_META[u.account_status].label}
                     </Badge>
@@ -392,6 +644,13 @@ export default function AdminUsersPage() {
                     {u.creator_tier === "featured" && (
                       <Badge className="text-[10px] border bg-amber-500/20 text-amber-500 border-amber-500/40">
                         🏆 Destacado
+                      </Badge>
+                    )}
+                    {isSuperAdmin && u.creator_gems && (
+                      <Badge className="text-[10px] border border-violet-500/40 bg-violet-500/15 text-violet-700 dark:text-violet-300">
+                        <Gem className="mr-1 h-3 w-3" aria-hidden="true" />
+                        {formatGems(u.creator_gems.available)} gemas
+                        {u.creator_gems.pending > 0 ? ` · ${formatGems(u.creator_gems.pending)} en espera` : ""}
                       </Badge>
                     )}
                   </div>
@@ -482,6 +741,16 @@ export default function AdminUsersPage() {
                   </DropdownMenuContent>
                 </DropdownMenu>
 
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-border/70 text-foreground hover:border-primary/50 hover:bg-primary/10"
+                  onClick={() => setTransactionsUser(u)}
+                >
+                  <Receipt className="mr-1.5 h-3.5 w-3.5" />
+                  Movimientos
+                </Button>
+
                 {isSuperAdmin && (
                   <>
                     <Button
@@ -500,40 +769,17 @@ export default function AdminUsersPage() {
                       Estado
                     </Button>
 
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
-                          disabled={membershipMutation.isPending}
-                        >
-                          <Crown className="mr-1.5 h-3.5 w-3.5" />
-                          Membresia
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-56">
-                        <DropdownMenuLabel className="text-xs uppercase">
-                          Plan otorgado
-                        </DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        {([
-                          { tier: "free", label: "Gratis", icon: X },
-                          { tier: "premium", label: "Premium", icon: Crown },
-                          { tier: "premium_plus", label: "Premium Plus", icon: Sparkles },
-                        ] as const).map(({ tier, label, icon: Icon }) => (
-                          <DropdownMenuItem
-                            key={tier}
-                            onClick={() => membershipMutation.mutate({ userId: u.id, tier })}
-                            className="cursor-pointer"
-                            disabled={membershipMutation.isPending || u.subscription_tier === tier}
-                          >
-                            <Icon className="mr-2 h-3.5 w-3.5 text-primary" />
-                            {label}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
+                      onClick={() => openMembershipDialog(u)}
+                      disabled={authUser?.id === u.id}
+                      title={authUser?.id === u.id ? "No puedes regalarte una membresía" : undefined}
+                    >
+                      <Crown className="mr-1.5 h-3.5 w-3.5" />
+                      Membresía
+                    </Button>
 
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -549,18 +795,18 @@ export default function AdminUsersPage() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-56">
                         <DropdownMenuLabel className="text-xs uppercase">
-                          Enviar CharCoins
+                          Regalar CharCoins
                         </DropdownMenuLabel>
                         <DropdownMenuSeparator />
                         {([50, 100, 250] as const).map((amount) => (
                           <DropdownMenuItem
                             key={amount}
-                            onClick={() => sendCoins(u.id, amount, "premium")}
+                            onClick={() => sendCoins(u.id, amount, "reward")}
                             className="cursor-pointer"
                             disabled={coinsMutation.isPending}
                           >
                             <Coins className="mr-2 h-3.5 w-3.5 text-amber-400" />
-                            +{amount} Premium
+                            +{amount} de regalo
                           </DropdownMenuItem>
                         ))}
                         <DropdownMenuSeparator />
@@ -569,10 +815,23 @@ export default function AdminUsersPage() {
                           className="cursor-pointer"
                           disabled={coinsMutation.isPending}
                         >
-                          Premium personalizado...
+                          Regalo personalizado...
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
+
+                    {u.creator_gems && authUser?.id !== u.id && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="border-violet-500/40 text-violet-700 hover:bg-violet-500/10 hover:text-violet-800 dark:text-violet-300 dark:hover:text-violet-200"
+                        onClick={() => openGemsDialog(u)}
+                        disabled={gemsMutation.isPending}
+                      >
+                        <Gem className="mr-1.5 h-3.5 w-3.5" />
+                        Gemas
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
@@ -779,6 +1038,449 @@ export default function AdminUsersPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <Dialog
+        open={membershipDialog !== null}
+        onOpenChange={(open) => {
+          if (!open && !grantGiftMutation.isPending && !revokeGiftMutation.isPending) {
+            setMembershipDialog(null);
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Gift className="h-4 w-4 text-primary" aria-hidden="true" />
+              Regalo de membresía
+            </DialogTitle>
+            <DialogDescription>
+              {membershipTarget
+                ? `Regala Premium o Premium Plus a ${membershipTarget.name} por tiempo limitado. Queda en la auditoría y se le avisa en la app y por correo.`
+                : "Regala Premium o Premium Plus por tiempo limitado."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {membershipTarget && (
+            <div className="space-y-5">
+              <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 text-sm sm:grid-cols-2">
+                <div>
+                  <span className="text-muted-foreground">Plan real:</span>{" "}
+                  <span className="font-medium">
+                    {MEMBERSHIP_META[giftHistory?.meta.plan ?? membershipTarget.plan ?? "free"]?.label ?? "Gratis"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Plan pagado:</span>{" "}
+                  <span className="font-medium">
+                    {giftHistory ? MEMBERSHIP_META[giftHistory.meta.paid_plan]?.label ?? "Gratis" : "…"}
+                  </span>
+                </div>
+              </div>
+
+              {currentGift ? (
+                <form
+                  className="space-y-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitRevoke();
+                  }}
+                >
+                  <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm">
+                    <p className="font-medium text-emerald-300">
+                      Regalo vigente: {MEMBERSHIP_META[currentGift.plan]?.label ?? currentGift.plan}
+                    </p>
+                    <p className="mt-1 text-muted-foreground">
+                      Termina el {formatAccountDate(currentGift.ends_at) ?? "—"}
+                    </p>
+                    {activeGift?.granted_by && (
+                      <p className="mt-1 break-words text-xs text-muted-foreground">
+                        Otorgado por {activeGift.granted_by.name}: {activeGift.reason}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="gift-revoke-reason" className="text-sm font-medium">
+                      Motivo de la revocación
+                    </label>
+                    <Textarea
+                      id="gift-revoke-reason"
+                      value={revokeReason}
+                      onChange={(event) => setRevokeReason(event.target.value)}
+                      maxLength={500}
+                      rows={3}
+                      required
+                      placeholder="Explica por qué se retira el regalo."
+                    />
+                    <div className="flex justify-between gap-3 text-xs text-muted-foreground">
+                      <span>Queda en la auditoría; el usuario no lo ve.</span>
+                      <span>{revokeReason.length}/500</span>
+                    </div>
+                  </div>
+
+                  <DialogFooter>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setMembershipDialog(null)}
+                      disabled={revokeGiftMutation.isPending}
+                    >
+                      Cerrar
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="destructive"
+                      disabled={revokeGiftMutation.isPending || revokeReason.trim().length < 3}
+                    >
+                      {revokeGiftMutation.isPending ? "Revocando..." : "Revocar regalo"}
+                    </Button>
+                  </DialogFooter>
+                </form>
+              ) : (
+                <form
+                  className="space-y-5"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitGift();
+                  }}
+                >
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-medium">Plan</legend>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {GIFT_PLAN_OPTIONS.map(({ plan, icon: Icon }) => {
+                        const selected = giftPlan === plan;
+                        return (
+                          <button
+                            key={plan}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => setGiftPlan(plan)}
+                            className={`rounded-md border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                              selected
+                                ? MEMBERSHIP_META[plan].color
+                                : "border-border/70 bg-background hover:border-primary/40 hover:bg-muted/30"
+                            }`}
+                          >
+                            <Icon className="mb-2 h-4 w-4" aria-hidden="true" />
+                            <span className="block text-sm font-medium">{MEMBERSHIP_META[plan].label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-medium">Duración</legend>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {GIFT_DURATIONS.map((days) => {
+                        const selected = giftDays === days;
+                        return (
+                          <button
+                            key={days}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => setGiftDays(days)}
+                            className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                              selected
+                                ? "border-primary/50 bg-primary/15 text-primary"
+                                : "border-border/70 bg-background hover:border-primary/40 hover:bg-muted/30"
+                            }`}
+                          >
+                            {days} días
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Terminará el {formatAccountDate(new Date(giftOpenedAt + giftDays * 86_400_000).toISOString())}. No se
+                      renueva ni genera cobros.
+                    </p>
+                  </fieldset>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="gift-reason" className="text-sm font-medium">
+                      Motivo interno
+                    </label>
+                    <Textarea
+                      id="gift-reason"
+                      value={giftReason}
+                      onChange={(event) => setGiftReason(event.target.value)}
+                      maxLength={500}
+                      rows={3}
+                      required
+                      placeholder="Por ejemplo: premio del concurso de noviembre."
+                    />
+                    <div className="flex justify-between gap-3 text-xs text-muted-foreground">
+                      <span>Queda en la auditoría; el usuario no lo ve.</span>
+                      <span>{giftReason.length}/500</span>
+                    </div>
+                  </div>
+
+                  <DialogFooter>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setMembershipDialog(null)}
+                      disabled={grantGiftMutation.isPending}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={grantGiftMutation.isPending || giftReason.trim().length < 3}
+                    >
+                      {grantGiftMutation.isPending ? "Regalando..." : "Regalar membresía"}
+                    </Button>
+                  </DialogFooter>
+                </form>
+              )}
+
+              <section className="space-y-2">
+                <h3 className="flex items-center gap-2 text-sm font-medium">
+                  <History className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  Historial de regalos
+                </h3>
+                {giftHistoryLoading ? (
+                  <Skeleton className="h-16 w-full rounded-md" />
+                ) : !giftHistory?.data.length ? (
+                  <p className="text-xs text-muted-foreground">
+                    Este usuario no ha recibido regalos de membresía.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {giftHistory.data.map((gift) => {
+                      const status = GIFT_STATUS_META[gift.status] ?? GIFT_STATUS_META.invalid;
+                      return (
+                        <li key={gift.id} className="rounded-md border border-border/70 p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-medium">
+                              {MEMBERSHIP_META[gift.plan]?.label ?? gift.plan}
+                            </span>
+                            <Badge className={`text-[10px] border ${status.color}`}>{status.label}</Badge>
+                          </div>
+                          <p className="mt-1 text-muted-foreground">
+                            {formatGiftDate(gift.starts_at)} → {formatGiftDate(gift.ends_at)}
+                            {gift.granted_by ? ` · por ${gift.granted_by.name}` : ""}
+                          </p>
+                          <p className="mt-1 break-words">{gift.reason}</p>
+                          {gift.revoked_at && (
+                            <p className="mt-1 break-words text-red-300">
+                              Revocado el {formatGiftDate(gift.revoked_at)}
+                              {gift.revoked_by ? ` por ${gift.revoked_by.name}` : ""}: {gift.revoke_reason}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={gemsDialog !== null}
+        onOpenChange={(open) => {
+          if (!open && !gemsMutation.isPending) setGemsDialog(null);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300">
+                <Gem className="h-4 w-4" aria-hidden="true" />
+              </span>
+              Enviar CharGemas
+            </DialogTitle>
+            <DialogDescription>
+              {gemsTarget
+                ? `Para ${gemsTarget.name}${gemsTarget.username ? ` (@${gemsTarget.username})` : ""}.`
+                : "Para este creador."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {gemsTarget && !gemCanReceive && (
+            <div className="space-y-5">
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-100">
+                La cuenta de este creador está suspendida o inhabilitada, así que ahora no puede recibir CharGemas.
+                Si la reactivas desde «Estado», podrás enviarle.
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setGemsDialog(null)}>
+                  Cerrar
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+
+          {gemsTarget && gemCanReceive && (
+            <form
+              className="space-y-5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitGems();
+              }}
+            >
+              {gemUnconfirmed && (
+                <div
+                  role="status"
+                  className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-100"
+                >
+                  No pudimos confirmar el último envío. Vuelve a pulsar «Enviar» con la misma cantidad: si ya se había
+                  hecho, no se enviará dos veces.
+                </div>
+              )}
+
+              {gemsTarget.creator_gems && (
+                <div className="grid grid-cols-2 gap-2 text-sm">
+                  <div className="rounded-md border border-border/70 bg-muted/20 p-3">
+                    <div className="text-xs text-muted-foreground">Disponibles</div>
+                    <div className="mt-0.5 font-semibold tabular-nums">
+                      {formatGems(gemsTarget.creator_gems.available)}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-border/70 bg-muted/20 p-3">
+                    <div className="text-xs text-muted-foreground">En espera</div>
+                    <div className="mt-0.5 font-semibold tabular-nums">
+                      {formatGems(gemsTarget.creator_gems.pending)}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Cantidad</legend>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {GEM_QUICK_AMOUNTS.map((amount) => {
+                    const selected = parsedGemAmount === amount;
+                    return (
+                      <button
+                        key={amount}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={gemUnconfirmed}
+                        onClick={() => chooseGemAmount(String(amount))}
+                        className={`rounded-md border px-3 py-2 text-sm font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 ${
+                          selected
+                            ? "border-violet-500/60 bg-violet-500/15 text-violet-800 dark:text-violet-200"
+                            : "border-border/70 bg-background hover:border-violet-500/40 hover:bg-violet-500/5"
+                        }`}
+                      >
+                        +{formatGems(amount)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="gem-amount" className="text-xs text-muted-foreground">
+                    O escribe otra cantidad (1 a 100,000)
+                  </label>
+                  <Input
+                    id="gem-amount"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={GEM_MAX_PER_SEND}
+                    step={1}
+                    value={gemAmount}
+                    onChange={(event) => chooseGemAmount(event.target.value)}
+                    disabled={gemUnconfirmed}
+                    aria-invalid={gemAmountError}
+                    required
+                  />
+                </div>
+                <p
+                  className={`text-xs ${gemAmountError ? "text-destructive" : "text-muted-foreground"}`}
+                  aria-live="polite"
+                >
+                  {gemAmountError
+                    ? "Escribe un número entero entre 1 y 100,000."
+                    : gemValueLabel ?? "Elige o escribe cuántas CharGemas quieres enviar."}
+                </p>
+              </fieldset>
+
+              <div className="space-y-1.5">
+                <label htmlFor="gem-reason" className="text-sm font-medium">
+                  Motivo interno
+                </label>
+                <Textarea
+                  id="gem-reason"
+                  value={gemReason}
+                  onChange={(event) => setGemReason(event.target.value)}
+                  maxLength={240}
+                  rows={3}
+                  readOnly={gemUnconfirmed}
+                  aria-invalid={gemReasonError}
+                  required
+                  placeholder="Por ejemplo: premio del concurso de noviembre."
+                />
+                <div className="flex justify-between gap-3 text-xs text-muted-foreground">
+                  <span className={gemReasonError ? "text-destructive" : undefined} aria-live="polite">
+                    {gemReasonError ? "Escribe al menos 3 caracteres." : "Queda en Auditoría. El creador no lo ve."}
+                  </span>
+                  <span>{gemReason.length}/240</span>
+                </div>
+              </div>
+
+              <div className="rounded-md border border-violet-500/30 bg-violet-500/10 p-3 text-sm text-violet-900 dark:text-violet-100">
+                Las CharGemas son dinero real: el creador puede retirarlas a su banco y CharBook las paga de su
+                saldo de Stripe. Un envío no se puede deshacer desde el panel.
+              </div>
+
+              <label className="flex items-start gap-2 rounded-md border border-border/70 p-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={gemConfirmed}
+                  onChange={(event) => setGemConfirmed(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-violet-600"
+                />
+                <span>
+                  {gemAmountValid
+                    ? `Confirmo que quiero enviar ${formatGems(parsedGemAmount)} CharGemas a ${gemsTarget.name}.`
+                    : `Confirmo que quiero enviar CharGemas a ${gemsTarget.name}.`}
+                </span>
+              </label>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setGemsDialog(null)}
+                  disabled={gemsMutation.isPending}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  className="bg-violet-600 text-white hover:bg-violet-700"
+                  disabled={
+                    gemsMutation.isPending ||
+                    !gemConfirmed ||
+                    !gemAmountValid ||
+                    gemReason.trim().length < 3
+                  }
+                >
+                  {gemsMutation.isPending
+                    ? "Enviando..."
+                    : gemAmountValid
+                      ? `Enviar ${formatGems(parsedGemAmount)} CharGemas`
+                      : "Enviar CharGemas"}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {transactionsUser && (
+        <UserTransactionsDialog
+          key={transactionsUser.id}
+          user={transactionsUser}
+          onClose={() => setTransactionsUser(null)}
+        />
+      )}
     </div>
   );
 }

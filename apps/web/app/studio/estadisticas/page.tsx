@@ -9,6 +9,7 @@ import {
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BookCover } from "@/components/book/book-cover";
 import { studioApi, type StudioWorkStats } from "@/lib/api-creator";
 import { cn } from "@/lib/utils";
 
@@ -202,11 +203,8 @@ function WorkStatsRow({
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_repeat(4,84px)] items-center gap-3 px-4 py-3">
       <div className="flex min-w-0 items-center gap-3">
-        <div className="h-12 w-9 shrink-0 overflow-hidden rounded border border-border/60 bg-muted">
-          {work.cover && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={work.cover} alt="" className="h-full w-full object-cover" />
-          )}
+        <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded border border-border/60 bg-muted">
+          <BookCover src={work.cover} title={work.title} alt="" sizes="36px" unoptimized compact className="object-cover" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">

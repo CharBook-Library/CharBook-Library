@@ -1,0 +1,64 @@
+{
+  "title": "Política de Cookies",
+  "summary": "Qué cookies y datos guarda la web en tu navegador, para qué sirven y cómo cambiar tus preferencias.",
+  "requires_acceptance": false,
+  "intro": "Las cookies son pequeños archivos que la web guarda en tu navegador. También usamos el almacenamiento local del navegador, que funciona de forma parecida. Aquí está todo lo que usamos y cómo controlarlo.",
+  "sections": [
+    {
+      "id": "necesarias",
+      "title": "Necesarias (siempre activas)",
+      "blocks": [
+        { "type": "p", "text": "Sin ellas la web no funciona bien, por eso no piden tu permiso. Son estas:" },
+        { "type": "ul", "items": [
+          "**charbook_token:** mantiene tu sesión iniciada. Dura hasta 30 días o hasta que cierres sesión.",
+          "**charbook_locale:** recuerda el idioma que elegiste. Dura 1 año.",
+          "**charbook_consent:** guarda tus preferencias de cookies para no volver a preguntarte. Dura 1 año.",
+          "**Cookie de sesión del servidor:** solo durante el inicio de sesión con Google, para proteger ese proceso. Se borra al cerrar el navegador.",
+          "**Almacenamiento local:** tu progreso y marcadores de lectura, tus favoritos sin cuenta, el tamaño de letra, el tema y tus búsquedas recientes. Se queda en tu navegador hasta que lo borres."
+        ] }
+      ]
+    },
+    {
+      "id": "medicion",
+      "title": "Medición (opcional)",
+      "blocks": [
+        { "type": "p", "text": "Solo si la aceptas, guardamos en tu navegador un identificador aleatorio (**charbook:visitor-id**) para contar lectores únicos por obra y visitantes en línea, y marcas de tiempo para no contar dos veces la misma visita. Nuestro servidor guarda ese identificador cifrado; no lo compartimos con nadie ni lo usamos para publicidad. Si no la aceptas, no se crea y no contamos tu visita." }
+      ]
+    },
+    {
+      "id": "publicidad",
+      "title": "Publicidad",
+      "blocks": [
+        { "type": "p", "text": "Hoy no usamos cookies de publicidad. Si algún día las usamos, te pediremos permiso antes." }
+      ]
+    },
+    {
+      "id": "terceros",
+      "title": "Servicios de terceros",
+      "blocks": [
+        { "type": "p", "text": "Al pagar con Stripe o iniciar sesión con Google pasas a sus páginas, que usan sus propias cookies según sus políticas. Nuestro proveedor de alojamiento puede usar cookies técnicas de seguridad para frenar ataques automatizados." }
+      ]
+    },
+    {
+      "id": "control",
+      "title": "Cómo cambiar tus preferencias",
+      "blocks": [
+        { "type": "p", "text": "Abre «Preferencias de cookies» al final de cualquier página para aceptar o retirar la medición cuando quieras. También puedes borrar las cookies desde tu navegador; si borras charbook_token se cerrará tu sesión." }
+      ]
+    },
+    {
+      "id": "app",
+      "title": "App móvil",
+      "blocks": [
+        { "type": "p", "text": "La app no usa cookies. Guarda tu sesión cifrada en el dispositivo y tus preferencias de lectura, y no incluye herramientas de publicidad ni de analítica de terceros." }
+      ]
+    },
+    {
+      "id": "cambios",
+      "title": "Cambios",
+      "blocks": [
+        { "type": "p", "text": "Si agregamos un tipo nuevo de cookie opcional, te volveremos a pedir permiso." }
+      ]
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ReaderExtras } from "@/components/reader/reader-extras";
+import { ReaderAttribution } from "@/components/reader/reader-attribution";
 
 interface ComicPagePublic {
   id: number;
@@ -280,6 +281,8 @@ export function ComicViewer({ slug, title, pages, exitHref, prevHref, nextHref, 
             >
               {chapterLabel ? "Volver a la obra" : "Volver al libro"}
             </Link>
+
+            <ReaderAttribution className="mt-10" />
           </div>
 
           {/* Recomendaciones + comentarios (estilo WEBTOON) */}

@@ -9,10 +9,14 @@ use App\Models\CoinPackage;
 use App\Models\CoinTransaction;
 use App\Models\CreatorCoinTransaction;
 use App\Models\CreatorFundDistribution;
+use App\Models\CreatorFundReversal;
+use App\Models\CreatorFundShare;
 use App\Models\CreatorWallet;
 use App\Models\ReadingEvent;
 use App\Models\RevenueEvent;
+use App\Models\StripeCoinPurchase;
 use App\Models\Subscription;
+use App\Models\SubscriptionRead;
 use App\Models\Unlock;
 use App\Models\User;
 use App\Models\Wallet;
@@ -20,12 +24,15 @@ use App\Services\AdRewardService;
 use App\Services\CreatorLedgerService;
 use App\Services\PlatformSettings;
 use App\Services\ReadingEventService;
+use App\Services\RevenueMath;
 use App\Services\UnlockService;
 use App\Services\WalletService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\Sanctum;
+use Stripe\ApiRequestor;
+use Stripe\HttpClient\ClientInterface;
 use Tests\TestCase;
 
 class MonetizationBehaviorTest extends TestCase
@@ -42,6 +49,12 @@ class MonetizationBehaviorTest extends TestCase
         foreach (PlatformSettings::DEFAULTS as $key => $value) {
             PlatformSettings::set($key, $value);
         }
+    }
+
+    protected function tearDown(): void
+    {
+        ApiRequestor::setHttpClient(null);
+        parent::tearDown();
     }
 
     public function test_wallet_moves_are_idempotent_and_refuse_negative_balances(): void
@@ -75,13 +88,57 @@ class MonetizationBehaviorTest extends TestCase
 
         $ads = app(AdRewardService::class);
         $session = $ads->createSession($user, 'reward_screen');
-        $result = $ads->confirm($session->nonce);
+        // trusted: true = confirmación ya verificada (aquí probamos el cap, no el gate SSV).
+        $result = $ads->confirm($session->nonce, [], trusted: true);
 
         $this->assertSame(0, $result['granted']);
         $this->assertTrue($result['capped']);
 
         $this->expectException(ValidationException::class);
         $ads->createSession($user, 'reward_screen');
+    }
+
+    /**
+     * Regresión (Fase 9): una confirmación de anuncio SIN verificar la firma del
+     * proveedor NUNCA acredita monedas. El servicio es fail-closed: sin `trusted`
+     * lanza y no toca la sesión ni la billetera.
+     */
+    public function test_ad_confirm_rejects_unverified_ssv_by_default(): void
+    {
+        $user = User::factory()->create();
+        $ads = app(AdRewardService::class);
+        $session = $ads->createSession($user, 'reward_screen');
+
+        try {
+            $ads->confirm($session->nonce); // sin trusted → debe rechazar
+            $this->fail('confirm() debió rechazar una confirmación no verificada.');
+        } catch (ValidationException) {
+            // esperado
+        }
+
+        $this->assertSame('pending', $session->fresh()->status);
+        $this->assertSame(0, (int) (Wallet::firstWhere('user_id', $user->id)?->reward_balance ?? 0));
+    }
+
+    /**
+     * Regresión (Fase 9): el callback SSV es público y el nonce ya lo tiene el
+     * cliente. Sin un verificador real de firma (NullAdSsvVerifier) y con el
+     * bypass de dev apagado (como en producción), el endpoint responde 403 y NO
+     * acredita nada. Esto cierra el "monedas gratis sin ver el anuncio".
+     */
+    public function test_ssv_callback_is_fail_closed_without_verified_signature(): void
+    {
+        PlatformSettings::set('ads.dev_autoconfirm', false); // simula producción
+
+        $user = User::factory()->create();
+        $session = app(AdRewardService::class)->createSession($user, 'reward_screen');
+
+        $this->getJson('/api/ads/ssv-callback?custom_data=' . $session->nonce)
+            ->assertStatus(403)
+            ->assertJson(['ok' => false]);
+
+        $this->assertSame('pending', $session->fresh()->status);
+        $this->assertSame(0, (int) (Wallet::firstWhere('user_id', $user->id)?->reward_balance ?? 0));
     }
 
     public function test_unlock_early_access_uses_only_premium_and_creates_pending_creator_earnings(): void
@@ -294,7 +351,11 @@ class MonetizationBehaviorTest extends TestCase
 
     public function test_subscriber_bypasses_sequential_gate(): void
     {
-        $reader = User::factory()->create(['subscription_tier' => 'premium']);
+        $reader = User::factory()->create();
+        Subscription::create([
+            'user_id' => $reader->id, 'plan' => 'premium', 'status' => 'active',
+            'current_period_end' => now()->addMonth(),
+        ]);
         $author = Author::create(['name' => 'QA Seq2']);
         $book = Book::create([
             'title' => 'QA Seq2 Book', 'description' => '...', 'author_id' => $author->id,
@@ -310,18 +371,22 @@ class MonetizationBehaviorTest extends TestCase
         $this->assertTrue($svc->chapterAccess($reader, $book->fresh(), $paid)['access']);
     }
 
-    public function test_manual_premium_plus_tier_grants_subscription_access(): void
+    public function test_manual_subscription_tier_alone_does_not_grant_access(): void
     {
+        // Fail-closed: users.subscription_tier (grant manual o caché stale) SIN una
+        // fila Subscription vigente NO concede acceso. Antes era un bypass: el tier
+        // resucitaba el plan en activePlan() aunque no hubiera suscripción válida.
         [$reader, , $book, $chapter] = $this->paidChapterFixture([
             'coin_price' => 20,
             'early_access_until' => now()->addDay(),
         ]);
         $reader->forceFill(['subscription_tier' => 'premium_plus'])->save();
+        $this->assertSame(0, Subscription::where('user_id', $reader->id)->count());
 
-        $earlyAccess = app(UnlockService::class)->chapterAccess($reader->fresh(), $book, $chapter);
+        $access = app(UnlockService::class)->chapterAccess($reader->fresh(), $book, $chapter);
 
-        $this->assertTrue($earlyAccess['access']);
-        $this->assertSame('subscription', $earlyAccess['reason']);
+        $this->assertFalse($access['access']);
+        $this->assertNotSame('subscription', $access['reason']);
     }
 
     public function test_reading_events_enforce_monotonic_progress_and_reward_book_completion_once(): void
@@ -372,8 +437,61 @@ class MonetizationBehaviorTest extends TestCase
         $this->assertSame('available', $tx->fresh()->status);
     }
 
+    /**
+     * El doble HTTP es FAIL-CLOSED: solo conoce el PaymentIntent que este test espera.
+     * Cualquier otra llamada revienta en vez de devolver una respuesta genérica que
+     * enmascararía una salida a red real.
+     *
+     * @dataProvider unexpectedStripeCalls
+     */
+    public function test_the_http_double_rejects_unexpected_calls(string $method, string $url, array $params): void
+    {
+        $double = new MonetizationIntentStubHttpClient;
+
+        $this->expectException(\RuntimeException::class);
+        $double->request($method, $url, [], $params, false);
+    }
+
+    public static function unexpectedStripeCalls(): array
+    {
+        $expected = 'https://api.stripe.com/v1/payment_intents/'.MonetizationIntentStubHttpClient::EXPECTED_INTENT;
+
+        return [
+            'método POST en vez de GET' => ['post', $expected, []],
+            'método DELETE' => ['delete', $expected, []],
+            'endpoint adicional /v1/transfers' => ['get', 'https://api.stripe.com/v1/transfers', []],
+            'PaymentIntent distinto' => ['get', 'https://api.stripe.com/v1/payment_intents/pi_otro', []],
+            'ruta desconocida' => ['get', 'https://api.stripe.com/v1/no_existe', []],
+            'charges (no esperado aquí)' => ['get', 'https://api.stripe.com/v1/charges/ch_qa_coin_package', []],
+            'payload inesperado' => ['get', $expected, ['expand' => ['latest_charge']]],
+        ];
+    }
+
+    public function test_the_http_double_answers_the_expected_call_with_a_realistic_intent(): void
+    {
+        $double = new MonetizationIntentStubHttpClient;
+
+        [$body, $status] = $double->request(
+            'get',
+            'https://api.stripe.com/v1/payment_intents/'.MonetizationIntentStubHttpClient::EXPECTED_INTENT,
+            [], [], false,
+        );
+
+        $payload = json_decode($body, true);
+        $this->assertSame(200, $status);
+        $this->assertSame('payment_intent', $payload['object']);
+        $this->assertSame(MonetizationIntentStubHttpClient::EXPECTED_INTENT, $payload['id']);
+        $this->assertSame('ch_qa_coin_package', $payload['latest_charge']);
+        $this->assertSame('succeeded', $payload['status']);
+    }
+
     public function test_stripe_coin_package_webhook_is_idempotent(): void
     {
+        // Resolver el charge autoritativo consulta la API: sin doble, la llamada real
+        // fallaría y —con el endurecimiento nuevo— se propagaría en vez de silenciarse.
+        ApiRequestor::setHttpClient(new MonetizationIntentStubHttpClient);
+        Config::set('services.stripe.secret', 'unit-test-only-not-a-stripe-key');
+
         $reader = User::factory()->create();
         $package = CoinPackage::create([
             'name' => 'QA Pack',
@@ -384,15 +502,39 @@ class MonetizationBehaviorTest extends TestCase
             'sort' => 1,
         ]);
 
+        // SNAPSHOT LOCAL congelado al crear la Checkout Session. Sin él no se acredita
+        // nada: el webhook ya no reconstruye la compra desde la metadata.
+        StripeCoinPurchase::create([
+            'stripe_checkout_session_id' => 'cs_qa_coin_package',
+            'stripe_payment_intent_id' => 'pi_qa_coin_package',
+            'user_id' => $reader->id,
+            'coin_package_id' => $package->id,
+            'original_coin_package_id' => $package->id,
+            'original_amount_cents' => 199,
+            'currency' => 'usd',
+            'base_coins' => 100,
+            'bonus_coins' => 20,
+            'total_coins' => 120,
+            'status' => StripeCoinPurchase::STATUS_PENDING_PAYMENT,
+        ]);
+
         $payload = [
             'id' => 'evt_qa_coin_package',
             'object' => 'event',
             'type' => 'checkout.session.completed',
+            // Stripe siempre envía `created`; el webhook valida la identidad del
+            // evento antes de usar ninguno de sus campos.
+            'created' => 1_700_000_000,
             'data' => [
                 'object' => [
                     'id' => 'cs_qa_coin_package',
                     'object' => 'checkout.session',
                     'amount_total' => 199,
+                    // La moneda es AUTORITATIVA (política: solo USD) y el pago debe
+                    // estar CONFIRMADO: `unpaid` no acredita monedas.
+                    'currency' => 'usd',
+                    'payment_status' => 'paid',
+                    'payment_intent' => 'pi_qa_coin_package',
                     'metadata' => [
                         'kind' => 'coin_package',
                         'charbook_user_id' => (string) $reader->id,
@@ -410,50 +552,197 @@ class MonetizationBehaviorTest extends TestCase
         $this->assertSame(1, CoinTransaction::where('idempotency_key', 'stripe:cs_qa_coin_package')->count());
     }
 
-    public function test_creator_fund_credits_only_valid_reading_points_for_participating_books(): void
+    public function test_creator_fund_pays_what_a_purchase_would_from_the_subscription_money(): void
     {
-        [$reader, $creator, $book, $chapter] = $this->paidChapterFixture([
-            'coin_price' => 0,
-            'in_unlimited_catalog' => true,
-        ]);
-        $month = now()->format('Y-m');
+        [$reader, $creator, $book, $chapter] = $this->paidChapterFixture(['coin_price' => 20]);
+        $quiet = User::factory()->create();
+        $month = now()->subMonthNoOverflow()->format('Y-m');
 
-        RevenueEvent::create([
-            'category' => 'subscription_plus',
-            'gross_usd' => 100,
-            'platform_usd' => 100,
-            'user_id' => $reader->id,
+        foreach ([$reader, $quiet] as $subscriber) {
+            $this->subscriptionRevenue($subscriber, 'subscription_premium', 4.99);
+        }
+        $this->subscriptionRead($reader, $book, $chapter, 20, $month);
+
+        $this->artisan('charbook:creator-fund', ['month' => $month])->assertSuccessful();
+        $this->artisan('charbook:creator-fund', ['month' => $month])->assertSuccessful();
+
+        $expectedMicro = (int) floor(20 * (100 - 10) / 100 * RevenueMath::netUsdPerCoin() * 70 / 100 * 1_000_000);
+        $wallet = CreatorWallet::firstWhere('user_id', $creator->id);
+        $distribution = CreatorFundDistribution::firstWhere('month', $month);
+
+        $this->assertSame($expectedMicro, $wallet->pending_coins * 10_000 + $wallet->earnings_carry_micro);
+        $this->assertSame('credited', $distribution->status);
+        $this->assertSame(20, $distribution->total_points);
+        $this->assertEqualsWithDelta(2 * RevenueMath::netUsd(4.99, true) * 0.5, (float) $distribution->pool_usd, 0.01);
+        $this->assertSame(1, CreatorCoinTransaction::where('idempotency_key', "fund:{$month}:{$creator->id}")->count());
+        $this->assertSame(1, RevenueEvent::where('category', 'creator_fund')->count());
+    }
+
+    public function test_a_heavy_reader_splits_only_their_own_subscription_money(): void
+    {
+        [$reader, $creatorA, $bookA, $chapterA] = $this->paidChapterFixture(['coin_price' => 50]);
+        $creatorB = User::factory()->create(['creator_status' => 'approved']);
+        $bookB = Book::create([
+            'title' => 'QA Monetization Book B',
+            'description' => 'Second fixture book.',
+            'author_id' => $bookA->author_id,
+            'creator_id' => $creatorB->id,
+            'access_type' => 'premium',
+            'language' => 'es',
+            'is_published' => true,
+            'work_format' => 'serie',
         ]);
-        ReadingEvent::create([
-            'user_id' => $reader->id,
-            'book_id' => $book->id,
-            'chapter_id' => $chapter->id,
-            'milestone' => 'chapter_complete',
-            'seconds_accumulated' => 60,
-            'scroll_pct' => 100,
-            'is_valid' => true,
-            'day' => today()->toDateString(),
-        ]);
-        ReadingEvent::create([
-            'user_id' => $reader->id,
-            'book_id' => $book->id,
-            'chapter_id' => $chapter->id,
-            'milestone' => 'chapter_75',
-            'seconds_accumulated' => 5,
-            'scroll_pct' => 75,
-            'is_valid' => false,
-            'day' => today()->toDateString(),
-        ]);
+        $farmer = User::factory()->create();
+        $month = now()->subMonthNoOverflow()->format('Y-m');
+
+        $this->subscriptionRevenue($reader, 'subscription_plus', 9.99);
+        $this->subscriptionRead($reader, $bookA, $chapterA, 1500, $month);
+        $this->subscriptionRead($reader, $bookB, null, 500, $month);
+        $this->subscriptionRead($farmer, $bookB, null, 1500, $month);
 
         $this->artisan('charbook:creator-fund', ['month' => $month])->assertSuccessful();
 
-        $distribution = CreatorFundDistribution::firstWhere('month', $month);
-        $wallet = CreatorWallet::firstWhere('user_id', $creator->id);
+        $poolMicro = (int) floor(RevenueMath::netUsd(9.99, true) * 50 / 100 * 1_000_000);
+        $credited = fn (User $creator) => (fn ($w) => $w ? $w->pending_coins * 10_000 + $w->earnings_carry_micro : 0)(CreatorWallet::firstWhere('user_id', $creator->id));
 
-        $this->assertSame(3, $distribution->total_points);
-        $this->assertSame('credited', $distribution->status);
-        $this->assertSame(5000, $wallet->pending_coins);
-        $this->assertSame(1, CreatorCoinTransaction::where('idempotency_key', "fund:{$month}:{$creator->id}")->count());
+        $this->assertSame(intdiv($poolMicro * 1500, 2000), $credited($creatorA));
+        $this->assertSame(intdiv($poolMicro * 500, 2000), $credited($creatorB));
+        $this->assertLessThanOrEqual($poolMicro, $credited($creatorA) + $credited($creatorB));
+        $this->assertSame(2, CreatorFundShare::where('subscriber_id', $reader->id)->count());
+        $this->assertSame(2, RevenueEvent::where('category', 'creator_fund')->count());
+    }
+
+    public function test_the_creator_fund_never_runs_for_an_unfinished_month(): void
+    {
+        $this->artisan('charbook:creator-fund', ['month' => now()->format('Y-m')])->assertFailed();
+        $this->assertSame(0, CreatorFundDistribution::count());
+    }
+
+    public function test_subscribers_reading_paid_chapters_are_recorded_once_per_month(): void
+    {
+        [$reader, $creator, $book, $chapter] = $this->paidChapterFixture(['coin_price' => 15]);
+        Subscription::create([
+            'user_id' => $reader->id,
+            'plan' => 'premium',
+            'status' => 'active',
+            'current_period_end' => now()->addMonth(),
+        ]);
+        $outsider = User::factory()->create();
+
+        Sanctum::actingAs($reader);
+        $this->getJson("/api/books/{$book->slug}/chapters/{$chapter->number}")->assertOk();
+        $this->getJson("/api/books/{$book->slug}/chapters/{$chapter->number}")->assertOk();
+
+        Sanctum::actingAs($creator);
+        $this->getJson("/api/books/{$book->slug}/chapters/{$chapter->number}")->assertStatus(402);
+
+        Sanctum::actingAs($outsider);
+        $this->getJson("/api/books/{$book->slug}/chapters/{$chapter->number}")->assertStatus(402);
+
+        $this->assertSame(1, SubscriptionRead::count());
+        $read = SubscriptionRead::first();
+        $this->assertSame($reader->id, (int) $read->user_id);
+        $this->assertSame($creator->id, (int) $read->creator_id);
+        $this->assertSame(15, $read->weight_coins);
+        $this->assertSame(now()->format('Y-m'), $read->period);
+        $this->assertSame('premium', $read->plan);
+    }
+
+    public function test_a_refunded_subscription_pays_no_creator(): void
+    {
+        [$reader, $creator, $book, $chapter] = $this->paidChapterFixture(['coin_price' => 20]);
+        $month = now()->subMonthNoOverflow()->format('Y-m');
+        $this->subscriptionRevenue($reader, 'subscription_premium', 4.99);
+        $this->subscriptionRead($reader, $book, $chapter, 20, $month);
+        $this->subscriptionReversal($reader, 499, now()->subMonthNoOverflow()->startOfMonth()->addDays(10));
+
+        $this->artisan('charbook:creator-fund', ['month' => $month])->assertSuccessful();
+
+        $wallet = CreatorWallet::firstWhere('user_id', $creator->id);
+        $this->assertSame(0, (int) ($wallet?->pending_coins ?? 0) * 10_000 + (int) ($wallet?->earnings_carry_micro ?? 0));
+        $this->assertSame(0, CreatorFundShare::count());
+        $reversal = CreatorFundReversal::firstOrFail();
+        $this->assertSame($reversal->reduction_micro_usd, $reversal->netted_micro_usd);
+        $this->assertSame(0, $reversal->clawed_micro_usd);
+        $distribution = CreatorFundDistribution::firstWhere('month', $month);
+        $this->assertSame('0.00', (string) $distribution->pool_usd);
+        $this->assertGreaterThan(0, $distribution->breakdown['gross_pool_usd']);
+    }
+
+    public function test_a_refund_after_the_payout_takes_the_money_back_from_the_creator(): void
+    {
+        [$reader, $creator, $book, $chapter] = $this->paidChapterFixture(['coin_price' => 20]);
+        $earlier = now()->subMonthsNoOverflow(2);
+        $earlierMonth = $earlier->format('Y-m');
+        $this->subscriptionRevenue($reader, 'subscription_premium', 4.99, $earlier->copy()->startOfMonth()->addDays(3));
+        $this->subscriptionRead($reader, $book, $chapter, 20, $earlierMonth);
+
+        $this->artisan('charbook:creator-fund', ['month' => $earlierMonth])->assertSuccessful();
+
+        $paid = CreatorWallet::firstWhere('user_id', $creator->id);
+        $gems = (int) $paid->pending_coins;
+        $carry = (int) $paid->earnings_carry_micro;
+        $this->assertGreaterThan(0, $gems);
+        $credit = CreatorCoinTransaction::where('idempotency_key', "fund:{$earlierMonth}:{$creator->id}")->firstOrFail();
+        $this->assertTrue($credit->available_at->greaterThan(now()->addDays(34)));
+
+        $this->subscriptionReversal($reader, 499, now());
+        $this->artisan('charbook:creator-fund', ['month' => now()->subMonthNoOverflow()->format('Y-m')])->assertSuccessful();
+
+        $after = CreatorWallet::firstWhere('user_id', $creator->id);
+        $this->assertSame(0, (int) $after->pending_coins);
+        $this->assertSame(0, (int) $after->available_coins);
+        $this->assertSame($carry, (int) $after->earnings_carry_micro);
+        $this->assertSame(1, CreatorCoinTransaction::where('creator_id', $creator->id)->where('source', 'clawback')->count());
+        $this->assertSame($gems * 10_000, CreatorFundReversal::firstOrFail()->clawed_micro_usd);
+
+        $this->artisan('charbook:creator-fund', ['month' => now()->subMonthNoOverflow()->format('Y-m')])->assertSuccessful();
+        $this->assertSame(1, CreatorFundReversal::count());
+    }
+
+    private function subscriptionReversal(User $subscriber, int $cents, \DateTimeInterface $at): void
+    {
+        $event = RevenueEvent::create([
+            'category' => 'other',
+            'gross_usd' => -round($cents / 100, 2),
+            'platform_usd' => -round($cents / 100, 2),
+            'user_id' => $subscriber->id,
+            'meta' => [
+                'charbook_user_id' => (string) $subscriber->id,
+                'purchased_coins' => 0,
+                'currency' => 'usd',
+                'type' => 'refund',
+                'applied_amount_cents' => $cents,
+                'total_applied_cents' => $cents,
+                'original_amount_cents' => $cents,
+            ],
+        ]);
+        $event->forceFill(['created_at' => $at])->save();
+    }
+
+    private function subscriptionRevenue(User $subscriber, string $category, float $gross, ?\DateTimeInterface $at = null): void
+    {
+        $event = RevenueEvent::create([
+            'category' => $category,
+            'gross_usd' => $gross,
+            'platform_usd' => $gross,
+            'user_id' => $subscriber->id,
+        ]);
+        $event->forceFill(['created_at' => $at ?? now()->subMonthNoOverflow()->startOfMonth()->addDays(3)])->save();
+    }
+
+    private function subscriptionRead(User $subscriber, Book $book, ?Chapter $chapter, int $weight, string $month): void
+    {
+        SubscriptionRead::forceCreate([
+            'user_id' => $subscriber->id,
+            'book_id' => $book->id,
+            'chapter_id' => $chapter?->id,
+            'creator_id' => $book->creator_id,
+            'period' => $month,
+            'content_key' => $chapter ? 'c:'.$chapter->id : 'w:'.$book->id,
+            'weight_coins' => $weight,
+            'plan' => 'premium',
+        ]);
     }
 
     public function test_secure_file_routes_return_json_401_and_require_access(): void
@@ -511,5 +800,56 @@ class MonetizationBehaviorTest extends TestCase
         ], array_diff_key($chapterOverrides, ['in_unlimited_catalog' => true])));
 
         return [$reader, $creator, $book->fresh(), $chapter->fresh()];
+    }
+}
+
+/**
+ * Doble del HttpClient del SDK para el checkout de monedas.
+ *
+ * Sin él, resolver el PaymentIntent intentaría una llamada REAL a Stripe. Antes eso
+ * se tragaba como «charge pendiente»; ahora un fallo de la API se propaga, así que el
+ * doble es obligatorio para ejercer el camino feliz.
+ */
+final class MonetizationIntentStubHttpClient implements ClientInterface
+{
+    /** ÚNICO PaymentIntent que este test espera resolver. */
+    public const EXPECTED_INTENT = 'pi_qa_coin_package';
+
+    /** @var list<string> Llamadas atendidas, para poder afirmar sobre ellas. */
+    public array $calls = [];
+
+    public function request($method, $absUrl, $headers, $params, $hasFile, $apiMode = 'v1', $maxNetworkRetries = null)
+    {
+        $verb = strtoupper((string) $method);
+        $path = (string) (parse_url((string) $absUrl, PHP_URL_PATH) ?? '');
+        $this->calls[] = "{$verb} {$path}";
+
+        // FAIL-CLOSED. Este doble NO tiene respuesta genérica ni salida a red: solo
+        // conoce el único endpoint que el test necesita. Cualquier otro método, ruta,
+        // identificador o payload revienta la prueba en el acto, en lugar de devolver
+        // un `{"id":"obj_qa","object":"object"}` que enmascararía una llamada real o
+        // un cambio de comportamiento del servicio.
+        if ($verb !== 'GET') {
+            throw new \RuntimeException("Doble HTTP: método inesperado {$verb} sobre {$path}.");
+        }
+
+        if ($path !== '/v1/payment_intents/'.self::EXPECTED_INTENT) {
+            throw new \RuntimeException("Doble HTTP: ruta inesperada {$verb} {$path}.");
+        }
+
+        if (! empty($params)) {
+            throw new \RuntimeException('Doble HTTP: no se esperaban parámetros al recuperar el PaymentIntent.');
+        }
+
+        // Forma REALISTA de un PaymentIntent liquidado.
+        return [json_encode([
+            'id' => self::EXPECTED_INTENT,
+            'object' => 'payment_intent',
+            'status' => 'succeeded',
+            'currency' => 'usd',
+            'amount' => 199,
+            'amount_received' => 199,
+            'latest_charge' => 'ch_qa_coin_package',
+        ]), 200, []];
     }
 }

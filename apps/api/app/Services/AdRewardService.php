@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AdReward;
 use App\Models\RevenueEvent;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -20,6 +21,10 @@ class AdRewardService
 {
     public const PLACEMENTS = ['catalog', 'profile', 'reward_screen', 'between_chapters'];
 
+    public const SESSION_TTL_MINUTES = 30;
+
+    public const MAX_PENDING_SESSIONS = 3;
+
     public function __construct(private readonly WalletService $wallets) {}
 
     public function createSession(User $user, string $placement, string $provider = 'admob'): AdReward
@@ -33,37 +38,64 @@ class AdRewardService
 
         // Cap específico de anuncios por día
         $adCap = (int) PlatformSettings::get('rewards.ad_daily_cap');
-        $confirmedToday = AdReward::where('user_id', $user->id)
-            ->where('status', 'confirmed')
-            ->whereDate('confirmed_at', today())
-            ->count();
-        if ($confirmedToday >= $adCap) {
-            throw ValidationException::withMessages(['ads' => ['Alcanzaste el límite de anuncios de hoy. Vuelve mañana.']]);
-        }
 
-        return AdReward::create([
-            'user_id' => $user->id,
-            'provider' => $provider,
-            'placement' => $placement,
-            'nonce' => Str::uuid()->toString(),
-            'status' => 'pending',
-            'coins' => (int) PlatformSettings::get('rewards.per_ad'),
-        ]);
+        return DB::transaction(function () use ($user, $placement, $provider, $adCap) {
+            $this->wallets->lockWallet($user->id);
+
+            $confirmedToday = AdReward::where('user_id', $user->id)
+                ->where('status', 'confirmed')
+                ->whereDate('confirmed_at', today())
+                ->count();
+            if ($confirmedToday >= $adCap) {
+                throw ValidationException::withMessages(['ads' => ['Alcanzaste el límite de anuncios de hoy. Vuelve mañana.']]);
+            }
+
+            $pending = AdReward::where('user_id', $user->id)
+                ->where('status', 'pending')
+                ->where('created_at', '>=', now()->subMinutes(self::SESSION_TTL_MINUTES))
+                ->count();
+            if ($pending >= self::MAX_PENDING_SESSIONS || $confirmedToday + $pending >= $adCap) {
+                throw ValidationException::withMessages(['ads' => ['Ya tienes anuncios abiertos sin terminar. Termina uno o espera unos minutos.']]);
+            }
+
+            return AdReward::create([
+                'user_id' => $user->id,
+                'provider' => $provider,
+                'placement' => $placement,
+                'nonce' => Str::uuid()->toString(),
+                'status' => 'pending',
+                'coins' => (int) PlatformSettings::get('rewards.per_ad'),
+            ]);
+        });
     }
 
     /**
      * Confirmación SSV (server-side verification) del proveedor.
-     * En producción se valida la firma criptográfica del proveedor
-     * ANTES de llamar aquí (ver StripeWebhook-like verification del proveedor).
+     *
+     * FAIL-CLOSED: solo acredita si `$trusted` es true, lo que significa que quien
+     * llama YA demostró que la confirmación es legítima — o bien la firma del
+     * proveedor fue verificada (AdSsvVerifier), o bien es un bypass de desarrollo
+     * explícitamente acotado a local/testing. Sin esa prueba NO se dan monedas:
+     * el callback SSV es público y sin `$trusted` cualquiera cobraría recompensas
+     * sin ver el anuncio. El default es false a propósito (nadie acredita por
+     * accidente).
      */
-    public function confirm(string $nonce, array $ssvPayload = []): array
+    public function confirm(string $nonce, array $ssvPayload = [], bool $trusted = false): array
     {
+        if (! $trusted) {
+            // Confirmación no verificada: rechazar SIEMPRE. No se toca la sesión
+            // ni la billetera. (El controlador registra el intento en seguridad.)
+            throw ValidationException::withMessages([
+                'ssv' => ['Confirmación de anuncio no verificada.'],
+            ]);
+        }
+
         $session = AdReward::where('nonce', $nonce)->first();
 
         if (! $session || $session->status !== 'pending') {
             throw ValidationException::withMessages(['nonce' => ['Sesión de anuncio inválida o ya usada.']]);
         }
-        if ($session->created_at->lt(now()->subMinutes(30))) {
+        if ($session->created_at->lt(now()->subMinutes(self::SESSION_TTL_MINUTES))) {
             $session->update(['status' => 'expired']);
             throw ValidationException::withMessages(['nonce' => ['Sesión de anuncio expirada.']]);
         }

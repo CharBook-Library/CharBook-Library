@@ -150,10 +150,10 @@ export default function AdminAuthorsPage() {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                   <Link
-                    href={`/autor/${author.slug}`}
+                    href={`/catalogo?author=${encodeURIComponent(author.slug)}`}
                     target="_blank"
                     className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-primary"
-                    title="Ver perfil público"
+                    title="Ver sus libros en el catálogo"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                   </Link>

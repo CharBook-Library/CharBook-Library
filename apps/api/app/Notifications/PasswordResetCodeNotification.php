@@ -2,12 +2,14 @@
 
 namespace App\Notifications;
 
+use App\Notifications\Concerns\BuildsCodeMail;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 class PasswordResetCodeNotification extends Notification
 {
+    use BuildsCodeMail;
     use Queueable;
 
     public function __construct(public string $code) {}
@@ -19,14 +21,15 @@ class PasswordResetCodeNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)
-            ->subject('Recupera tu contraseña — CharBook Library')
-            ->greeting("Hola, {$notifiable->name}")
-            ->line('Recibimos una solicitud para restablecer tu contraseña.')
-            ->line('Tu código de verificación es:')
-            ->line("**{$this->code}**")
-            ->line('Este código expira en 20 minutos.')
-            ->line('Si no fuiste tú, ignora este correo y tu contraseña no se cambiará.')
-            ->salutation('— Equipo CharBook');
+        return $this->codeMail('Recupera tu contraseña — CharBook Library', [
+            'preheader' => 'Tu código para restablecer tu contraseña. Vence en 20 minutos.',
+            'eyebrow' => 'Recuperar contraseña',
+            'heading' => 'Restablece tu contraseña',
+            'name' => $notifiable->name,
+            'intro' => 'Recibimos una solicitud para restablecer la contraseña de tu cuenta. Escribe este código en la página de recuperación para crear una nueva.',
+            'code' => $this->code,
+            'expiry' => 'Vence en 20 minutos.',
+            'note' => 'Si no fuiste tú, ignora este correo: tu contraseña no cambiará.',
+        ]);
     }
 }

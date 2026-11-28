@@ -18,8 +18,17 @@ class ReviewController extends Controller
      */
     public function index(Request $request, Book $book): JsonResponse
     {
+        // Un libro no público (despublicado, oculto por moderación o en
+        // cuarentena) no puede servir su contenido satélite, y debe ser
+        // INDISTINGUIBLE de uno inexistente: 404, nunca 403 ni 200 vacío.
+        abort_if(! $book->isPubliclyReadable(), 404);
+
         $reviews = $book->reviews()
-            ->with('user:id,name,avatar')
+            // Carga completa del autor + roles + published_books_as_creator_exists
+            // para que creator_level (y is_creator) sean correctos y NO consulten
+            // por fila. El select parcial 'id,name,avatar' omitía creator_status/
+            // creator_tier/creator_level → nivel incorrecto y un EXISTS por reseña.
+            ->with(['user' => fn ($q) => $q->withCreatorLevelData()])
             ->latest()
             ->paginate(10)
             ->withQueryString();
@@ -46,7 +55,9 @@ class ReviewController extends Controller
             $data
         );
 
-        $review->load('user:id,name,avatar');
+        // Mismo criterio que index: carga completa del autor para que creator_level
+        // salga correcto (el select parcial anterior lo calculaba mal).
+        $review->load(['user' => fn ($q) => $q->withCreatorLevelData()]);
 
         // Actividad para el feed de la comunidad
         Activity::log($user->id, 'reviewed', $book->id, ['rating' => $review->rating]);

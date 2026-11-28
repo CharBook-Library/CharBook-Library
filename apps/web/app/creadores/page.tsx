@@ -21,6 +21,7 @@ import { apiClient } from "@/lib/api-client";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { CreatorBadge } from "@/components/creator/creator-badge";
+import { BookCover } from "@/components/book/book-cover";
 import { cn } from "@/lib/utils";
 import type {
   CreatorBookCard,
@@ -440,19 +441,13 @@ function BookTile({ book, sort }: { book: CreatorBookCard; sort: BooksSort }) {
     <div className="group block">
       <Link href={`/libro/${book.slug}`} className="block">
         <div className="relative aspect-[2/3] overflow-hidden rounded-md border border-border/60 bg-muted">
-          {book.cover ? (
-            <Image
-              src={book.cover}
-              alt={book.title}
-              fill
-              sizes="(max-width: 640px) 50vw, 220px"
-              className="object-cover transition-transform group-hover:scale-105"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-muted-foreground/40">
-              <Book className="h-8 w-8" />
-            </div>
-          )}
+          <BookCover
+            src={book.cover}
+            title={book.title}
+            author={book.creator?.name}
+            sizes="(max-width: 640px) 50vw, 220px"
+            className="object-cover transition-transform group-hover:scale-105"
+          />
           {book.access_type === "premium" && (
             <span className="absolute right-1.5 top-1.5 rounded bg-amber-500/90 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-950">
               Premium

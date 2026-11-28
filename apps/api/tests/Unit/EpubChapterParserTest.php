@@ -304,4 +304,34 @@ class EpubChapterParserTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $this->parse($path);
     }
+
+    public function test_spine_repetido_no_multiplica_el_texto(): void
+    {
+        $opf = '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="b">'
+            .'<metadata/><manifest><item id="c0" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
+            .'<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>'
+            .'<spine>'.str_repeat('<itemref idref="c0"/>', 50).'<itemref idref="c1"/></spine></package>';
+        $path = $this->buildEpub([
+            'META-INF/container.xml' => $this->container(),
+            'OEBPS/content.opf' => $opf,
+            'OEBPS/ch1.xhtml' => $this->xhtml('Único', '<p>'.self::LONG.'</p>'),
+        ]);
+
+        $this->assertCount(1, $this->parse($path));
+        $this->assertCount(1, (new EpubChapterParser)->spineTexts($path));
+    }
+
+    public function test_epub_con_demasiado_texto_se_rechaza(): void
+    {
+        $chapters = [['file' => 'ch1.xhtml', 'title' => 'Enorme']];
+        $path = $this->buildEpub([
+            'META-INF/container.xml' => $this->container(),
+            'OEBPS/content.opf' => $this->opf($chapters, false),
+            'OEBPS/ch1.xhtml' => $this->xhtml('Enorme', '<p>'.str_repeat(self::LONG.' ', 120_000).'</p>'),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('demasiado texto');
+        $this->parse($path);
+    }
 }

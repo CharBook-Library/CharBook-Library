@@ -44,6 +44,10 @@ const nextConfig: NextConfig = {
     root: process.cwd(),
   },
 
+  experimental: {
+    turbopackFileSystemCacheForDev: false,
+  },
+
   // Permite acceder al dev server desde la IP de la red local (no solo localhost)
   // — soluciona los WebSocket failed del HMR y los assets bloqueados por CORS.
   allowedDevOrigins: ["*.local", ...(lanIp ? [lanIp] : [])],
@@ -70,7 +74,12 @@ const nextConfig: NextConfig = {
       });
     }
 
-    return [{ source: "/:path*", headers: securityHeaders }];
+    const oauthHeaders = [{ key: "Referrer-Policy", value: "no-referrer" }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      { source: "/auth/:path*", headers: oauthHeaders },
+      { source: "/login", headers: oauthHeaders },
+    ];
   },
 
   images: {

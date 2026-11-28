@@ -54,9 +54,13 @@ class FavoriteController extends Controller
     {
         $user = $request->user();
 
+        // `is_published` por sí solo NO basta: un libro ocultado por moderación
+        // (is_hidden=true) o eliminado lógicamente seguía apareciendo aquí con
+        // todos sus metadatos. Se aplica la política pública canónica, la misma
+        // que usa el catálogo y `shouldBeSearchable()`.
         $books = $user->favoriteBooks()
             ->with('author:id,name,slug')
-            ->where('is_published', true)
+            ->publiclyVisible()
             ->orderByPivot('created_at', 'desc')
             ->paginate(24)
             ->withQueryString();

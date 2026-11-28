@@ -40,6 +40,8 @@ export interface AuthUser {
   is_premium?: boolean;
   is_premium_plus?: boolean;
   entitlements?: Record<string, { can: boolean; state: string; requires: string }>;
+  legal_pending?: Array<"terms" | "privacy">;
+  legal_first_time?: boolean;
 }
 
 /** Lee el token desde las cookies del request actual (solo en server components). */

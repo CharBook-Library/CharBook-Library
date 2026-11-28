@@ -7,8 +7,14 @@ use App\Models\Book;
 use App\Models\Chapter;
 use App\Models\ComicPage;
 use App\Models\FileUploadAudit;
+use App\Models\User;
+use App\Services\BookAccessPolicy;
 use App\Services\FileGuard;
 use App\Services\Import\EpubChapterParser;
+use App\Services\MediaStorage;
+use App\Services\Reading\ComicPageUrl;
+use App\Services\SignedMediaViewer;
+use App\Services\UnlockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,13 +24,21 @@ use Illuminate\Validation\ValidationException;
 
 class ComicPagesController extends Controller
 {
+    public function __construct(
+        private readonly MediaStorage $mediaStorage,
+        private readonly ComicPageUrl $pageUrls,
+        private readonly BookAccessPolicy $bookAccess,
+        private readonly UnlockService $unlocks,
+        private readonly SignedMediaViewer $signedViewer,
+    ) {}
+
     /** GET /api/me/works/{work}/pages */
     public function index(Request $request, Book $work): JsonResponse
     {
         $this->assertOwnership($work, $request->user());
 
         return response()->json([
-            'data' => $work->comicPages()->get()->map(fn ($p) => $this->serialize($p)),
+            'data' => $work->comicPages()->get()->map(fn ($p) => $this->serialize($p, $request->user())),
         ]);
     }
 
@@ -64,7 +78,7 @@ class ComicPagesController extends Controller
             }
 
             $filename = 'pages/'.Str::random(40).'.'.$ext;
-            $file->storeAs('', $filename, 'public');
+            $this->mediaStorage->storeUploaded($file, $filename);
 
             $position++;
             $page = $work->comicPages()->create([
@@ -75,7 +89,7 @@ class ComicPagesController extends Controller
             ]);
 
             try {
-                $info = @getimagesize(Storage::disk('public')->path($filename));
+                $info = @getimagesize($file->getRealPath());
                 if ($info) {
                     $page->update(['width' => $info[0], 'height' => $info[1]]);
                 }
@@ -84,7 +98,7 @@ class ComicPagesController extends Controller
             }
 
             FileUploadAudit::record($request, 'comic_page', $file, 'accepted');
-            $created[] = $this->serialize($page->fresh());
+            $created[] = $this->serialize($page->fresh(), $request->user());
         }
 
         return response()->json([
@@ -120,7 +134,7 @@ class ComicPagesController extends Controller
                 if ($existing + count($images) > FileGuard::MAX_COMIC_PAGES) {
                     throw ValidationException::withMessages(['file' => ['El cómic supera el máximo de '.FileGuard::MAX_COMIC_PAGES.' páginas.']]);
                 }
-                $created = $this->storeArchiveImages($work, null, $file->getRealPath(), $images);
+                $created = $this->storeArchiveImages($work, null, $file->getRealPath(), $images, $request->user());
                 FileUploadAudit::record($request, 'comic_archive', $file, 'accepted', count($created).' páginas (cbz/zip)');
 
                 return response()->json(['data' => $created, 'message' => count($created).' página(s) importada(s).'], 201);
@@ -171,7 +185,7 @@ class ComicPagesController extends Controller
             $created = [];
             foreach ($images as $img) {
                 $filename = 'pages/'.Str::random(40).'.'.$img['ext'];
-                Storage::disk('public')->put($filename, $img['bytes']);
+                $this->mediaStorage->put($filename, $img['bytes']);
                 $position++;
                 $page = $work->comicPages()->create([
                     'image_path' => $filename,
@@ -183,7 +197,7 @@ class ComicPagesController extends Controller
                 if ($info) {
                     $page->update(['width' => $info[0], 'height' => $info[1]]);
                 }
-                $created[] = $this->serialize($page->fresh());
+                $created[] = $this->serialize($page->fresh(), $request->user());
             }
             FileUploadAudit::record($request, 'comic_archive', $file, 'accepted', count($created).' páginas (epub)');
 
@@ -201,7 +215,7 @@ class ComicPagesController extends Controller
      *
      * @param  array<int, array{name:string, ext:string, width:?int, height:?int}>  $images
      */
-    private function storeArchiveImages(Book $work, ?Chapter $chapter, string $zipPath, array $images): array
+    private function storeArchiveImages(Book $work, ?Chapter $chapter, string $zipPath, array $images, ?User $viewer): array
     {
         $zip = new \ZipArchive;
         if ($zip->open($zipPath) !== true) {
@@ -221,7 +235,7 @@ class ComicPagesController extends Controller
             }
             $filename = 'pages/'.Str::random(40).'.'.$img['ext'];
             $size = strlen($bytes);
-            Storage::disk('public')->put($filename, $bytes);
+            $this->mediaStorage->put($filename, $bytes);
             unset($bytes);
 
             $position++;
@@ -235,7 +249,7 @@ class ComicPagesController extends Controller
                 'width' => $img['width'],
                 'height' => $img['height'],
             ]);
-            $created[] = $this->serialize($page->fresh());
+            $created[] = $this->serialize($page->fresh(), $viewer);
         }
         $zip->close();
 
@@ -248,7 +262,7 @@ class ComicPagesController extends Controller
         $this->assertPageOwnership($page, $request->user());
 
         if ($page->image_path) {
-            Storage::disk('public')->delete($page->image_path);
+            $this->mediaStorage->deletePrivate($page->image_path);
         }
         $page->delete();
 
@@ -288,7 +302,7 @@ class ComicPagesController extends Controller
         $this->assertChapterOwnership($chapter, $request->user());
 
         return response()->json([
-            'data' => $chapter->comicPages()->get()->map(fn ($p) => $this->serialize($p)),
+            'data' => $chapter->comicPages()->get()->map(fn ($p) => $this->serialize($p, $request->user())),
         ]);
     }
 
@@ -322,7 +336,7 @@ class ComicPagesController extends Controller
             }
 
             $filename = 'pages/'.Str::random(40).'.'.$ext;
-            $file->storeAs('', $filename, 'public');
+            $this->mediaStorage->storeUploaded($file, $filename);
 
             $position++;
             $page = ComicPage::create([
@@ -334,14 +348,14 @@ class ComicPagesController extends Controller
                 'size' => $file->getSize(),
             ]);
             try {
-                $info = @getimagesize(Storage::disk('public')->path($filename));
+                $info = @getimagesize($file->getRealPath());
                 if ($info) {
                     $page->update(['width' => $info[0], 'height' => $info[1]]);
                 }
             } catch (\Throwable) {
             }
             FileUploadAudit::record($request, 'comic_page', $file, 'accepted');
-            $created[] = $this->serialize($page->fresh());
+            $created[] = $this->serialize($page->fresh(), $request->user());
         }
 
         $this->autoPublishIfReady($chapter);
@@ -366,7 +380,7 @@ class ComicPagesController extends Controller
             if ($existing + count($images) > FileGuard::MAX_COMIC_PAGES) {
                 throw ValidationException::withMessages(['file' => ['El capítulo supera el máximo de '.FileGuard::MAX_COMIC_PAGES.' páginas.']]);
             }
-            $created = $this->storeArchiveImages($chapter->book, $chapter, $file->getRealPath(), $images);
+            $created = $this->storeArchiveImages($chapter->book, $chapter, $file->getRealPath(), $images, $request->user());
             FileUploadAudit::record($request, 'comic_archive', $file, 'accepted', count($created).' páginas (capítulo)');
             $this->autoPublishIfReady($chapter);
 
@@ -461,7 +475,7 @@ class ComicPagesController extends Controller
                 }
                 $filename = 'pages/'.Str::random(40).'.'.$img['ext'];
                 $size = strlen($bytes);
-                Storage::disk('public')->put($filename, $bytes);
+                $this->mediaStorage->put($filename, $bytes);
                 unset($bytes);
                 $pagePos++;
                 ComicPage::create([
@@ -485,6 +499,64 @@ class ComicPagesController extends Controller
             'data' => $chaptersCreated,
             'message' => count($chaptersCreated).' capítulo(s) creado(s) con '.count($images).' página(s).',
         ], 201);
+    }
+
+    /** GET /api/pages/{page}/file-proxy — signed, viewer-bound private image stream. */
+    public function fileProxy(Request $request, ComicPage $page)
+    {
+        abort_unless($request->hasValidSignature(), 403, 'Usa la ruta segura para esta página.');
+        abort_unless($page->image_path, 404, 'Página no disponible.');
+
+        $viewer = $this->signedViewer->resolve($request);
+        $page->loadMissing(['book', 'chapter']);
+        $book = $page->book;
+        abort_unless($book, 404, 'Obra no disponible.');
+        abort_if($page->chapter && (int) $page->chapter->book_id !== (int) $book->id, 404);
+
+        if (! $this->bookAccess->canBypassVisibility($viewer, $book)) {
+            abort_unless($book->isPubliclyVisible(), 404);
+
+            if ($page->chapter) {
+                abort_unless($page->chapter->is_published, 404, 'Capítulo no disponible.');
+                abort_unless(
+                    $this->unlocks->chapterAccess($viewer, $book, $page->chapter)['access'],
+                    403,
+                    'No tienes acceso a esta página.',
+                );
+            } else {
+                $this->bookAccess->assertFileAccess($viewer, $book);
+            }
+        }
+
+        $disk = $this->mediaStorage->privateDiskFor($page->image_path);
+        abort_unless($disk, 404, 'Archivo no disponible.');
+
+        try {
+            $storage = Storage::disk($disk);
+            abort_if($storage->size($page->image_path) > FileGuard::COMIC_IMAGE_MAX_BYTES, 404);
+            $stream = $storage->readStream($page->image_path);
+        } catch (\Throwable) {
+            $stream = false;
+        }
+        abort_unless(is_resource($stream), 404, 'Archivo no disponible.');
+
+        $contentType = match (strtolower(pathinfo($page->image_path, PATHINFO_EXTENSION))) {
+            'jpg', 'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+            default => 'application/octet-stream',
+        };
+
+        return response()->stream(function () use ($stream): void {
+            fpassthru($stream);
+            fclose($stream);
+        }, 200, [
+            'Content-Type' => $contentType,
+            'Content-Disposition' => 'inline',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     private function assertOwnership(Book $work, $user): void
@@ -521,13 +593,13 @@ class ComicPagesController extends Controller
         }
     }
 
-    private function serialize(ComicPage $p): array
+    private function serialize(ComicPage $p, ?User $viewer): array
     {
         return [
             'id' => $p->id,
             'book_id' => $p->book_id,
             'chapter_id' => $p->chapter_id,
-            'image_url' => $p->image_link,
+            'image_url' => $this->pageUrls->forViewer($p, $viewer),
             'position' => (int) $p->position,
             'size' => $p->size,
             'width' => $p->width,

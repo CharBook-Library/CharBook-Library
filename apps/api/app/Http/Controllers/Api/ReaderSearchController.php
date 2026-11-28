@@ -16,7 +16,13 @@ class ReaderSearchController extends Controller
      */
     public function __invoke(Request $request): JsonResponse
     {
-        $term = trim((string) $request->query('q', ''));
+        // Guarda de tipo antes de castear: `?q[]=x` llega como array y
+        // `(string) $array` es un «Array to string conversion» que Laravel
+        // convierte en ErrorException → 500 público. Un tipo inesperado se trata
+        // como término ausente.
+        $raw = $request->query('q');
+        $term = (is_string($raw) || is_int($raw) || is_float($raw)) ? trim((string) $raw) : '';
+
         if (mb_strlen($term) < 2) {
             return response()->json(['data' => []]);
         }
@@ -30,9 +36,13 @@ class ReaderSearchController extends Controller
                     ->orWhere('username', 'ILIKE', $like);
             })
             ->withCount('followers')
+            ->withCreatorLevelData() // evita el N+1 de creator_level al serializar
             ->orderByDesc('followers_count')
             ->limit(20)
             ->get();
+
+        // Una sola consulta de seguimiento para todo el listado (sin N+1).
+        User::markFollowedBy($users, $request->user('sanctum'));
 
         return UserCardResource::collection($users)->response();
     }

@@ -21,7 +21,18 @@ class CreatorApplicationController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = CreatorApplication::query()
-            ->with('user:id,name,username,email,avatar,created_at');
+            // Carga completa del solicitante (como en show/approve) + roles +
+            // published_books_as_creator_exists: el select parcial anterior omitía
+            // creator_status/creator_tier/creator_level, devolviendo 'none' incorrecto
+            // y un EXISTS por fila al resolver creator_level.
+            //
+            // withCount precarga reviews_count/anthologies_count/followers_count en
+            // una sola consulta por lote (mismos filtros que reviews()/anthologies()/
+            // followers()->count(): sin SoftDeletes ni scopes), eliminando los tres
+            // count() por fila que hacía el Resource.
+            ->with(['user' => fn ($q) => $q
+                ->withCount(['reviews', 'anthologies', 'followers'])
+                ->withCreatorLevelData()]);
 
         $status = $request->input('status', 'pending');
         if ($status !== 'all') {
@@ -103,6 +114,8 @@ class CreatorApplicationController extends Controller
         }
 
         $creatorApplication->load(['user', 'reviewer']);
+        DashboardController::forgetSummary();
+
         return (new CreatorApplicationResource($creatorApplication))->response();
     }
 
@@ -118,6 +131,8 @@ class CreatorApplicationController extends Controller
         $this->service->reject($creatorApplication, $request->user(), $data['notes']);
 
         $creatorApplication->load(['user', 'reviewer']);
+        DashboardController::forgetSummary();
+
         return (new CreatorApplicationResource($creatorApplication))->response();
     }
 
@@ -133,6 +148,8 @@ class CreatorApplicationController extends Controller
         $this->service->requestChanges($creatorApplication, $request->user(), $data['notes']);
 
         $creatorApplication->load(['user', 'reviewer']);
+        DashboardController::forgetSummary();
+
         return (new CreatorApplicationResource($creatorApplication))->response();
     }
 }

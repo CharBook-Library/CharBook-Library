@@ -1,6 +1,6 @@
 import Link from "next/link";
-import Image from "next/image";
 import { Star, Lock } from "lucide-react";
+import { BookCover } from "@/components/book/book-cover";
 import type { BookListItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -16,21 +16,7 @@ const sizeClasses = {
   lg: "w-48 sm:w-56 md:w-64",
 } as const;
 
-/** SVG fallback dataURI con título embebido (para covers que no cargan). */
-function fallbackCover(title: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300">
-    <rect width="200" height="300" fill="#1a2540"/>
-    <rect x="14" y="14" width="172" height="272" fill="none" stroke="#c9a961" stroke-width="1"/>
-    <text x="100" y="155" font-family="Georgia,serif" font-size="13" fill="#c9a961" text-anchor="middle">
-      ${title.slice(0, 22).replace(/[<>&]/g, "")}
-    </text>
-  </svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
 export function BookCard({ book, size = "md", className }: BookCardProps) {
-  const cover = book.cover ?? fallbackCover(book.title);
-
   return (
     <Link
       href={`/libro/${book.slug}`}
@@ -41,10 +27,10 @@ export function BookCard({ book, size = "md", className }: BookCardProps) {
       )}
     >
       <div className="relative aspect-[2/3] overflow-hidden rounded-lg border border-border/40 bg-card shadow-lg shadow-black/20 transition-all duration-300 group-hover:-translate-y-1 group-hover:border-primary/60 group-hover:shadow-primary/20">
-        <Image
-          src={cover}
-          alt={book.title}
-          fill
+        <BookCover
+          src={book.cover}
+          title={book.title}
+          author={book.author?.name}
           sizes="(max-width: 640px) 160px, (max-width: 1024px) 200px, 240px"
           className="object-cover transition-transform duration-500 group-hover:scale-105"
         />

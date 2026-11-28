@@ -9,9 +9,9 @@ use App\Models\Book;
 use App\Models\ChapterImport;
 use App\Services\FileGuard;
 use App\Services\Import\ImportManager;
+use App\Services\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
@@ -24,7 +24,7 @@ use Illuminate\Support\Str;
 class ChapterImportController extends Controller
 {
     /** POST /api/me/works/{work}/imports — sube y dispara el análisis. */
-    public function store(Request $request, Book $work, FileGuard $guard, ImportManager $manager): JsonResponse
+    public function store(Request $request, Book $work, FileGuard $guard, ImportManager $manager, MediaStorage $mediaStorage): JsonResponse
     {
         $this->assertOwnership($work, $request->user());
 
@@ -50,7 +50,7 @@ class ChapterImportController extends Controller
 
         // Guardado en disco PRIVADO (no público): es material temporal de trabajo.
         $path = 'imports/'.Str::random(40).'.'.$ext;
-        $file->storeAs('', $path, 'local');
+        $mediaStorage->storeTemporaryUploaded($file, $path);
 
         $import = ChapterImport::create([
             'book_id' => $work->id,
@@ -116,8 +116,8 @@ class ChapterImportController extends Controller
         $this->assertImportOwnership($import, $request->user());
 
         foreach ([$import->source_path, $import->parsed_path] as $path) {
-            if ($path && Storage::disk('local')->exists($path)) {
-                Storage::disk('local')->delete($path);
+            if ($path) {
+                app(MediaStorage::class)->deleteTemporary($path);
             }
         }
         $import->delete();

@@ -6,7 +6,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\Storage;
 
 class Chapter extends Model
 {
@@ -48,23 +47,18 @@ class Chapter extends Model
         return $this->morphMany(Comment::class, 'commentable');
     }
 
-    /** URL pública del archivo del capítulo. */
+    /** External legacy URL only; internal files require a viewer-bound API URL. */
     public function getFileLinkAttribute(): ?string
     {
-        if ($this->file_url) return $this->file_url;
-        if ($this->file_path && Storage::disk('public')->exists($this->file_path)) {
-            return Storage::disk('public')->url($this->file_path);
-        }
-        return null;
+        return $this->file_path ? null : $this->file_url;
     }
 
     /** URL pública de la portada (miniatura) del capítulo. */
     public function getCoverLinkAttribute(): ?string
     {
         if ($this->cover_url) return $this->cover_url;
-        if ($this->cover_path && Storage::disk('public')->exists($this->cover_path)) {
-            return Storage::disk('public')->url($this->cover_path);
-        }
-        return null;
+        return $this->cover_path
+            ? app(\App\Services\MediaStorage::class)->coverUrl($this->cover_path)
+            : null;
     }
 }

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Subscription;
 use App\Models\User;
 use App\Services\Entitlements;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -12,11 +13,38 @@ class EntitlementsTest extends TestCase
 {
     use RefreshDatabase;
 
+    /**
+     * Usuario con una suscripción REAL vigente del plan dado. El entitlement se
+     * decide por la fila Subscription (fuente única), no por subscription_tier.
+     */
+    private function subscribedUser(string $plan): User
+    {
+        $user = User::factory()->create();
+        Subscription::create([
+            'user_id' => $user->id,
+            'plan' => $plan,
+            'status' => 'active',
+            'current_period_end' => now()->addMonth(),
+        ]);
+
+        return $user;
+    }
+
+    private function premiumUser(): User
+    {
+        return $this->subscribedUser('premium');
+    }
+
+    private function plusUser(): User
+    {
+        return $this->subscribedUser('premium_plus');
+    }
+
     public function test_can_resolves_features_per_plan(): void
     {
         $free = User::factory()->create(['subscription_tier' => 'free']);
-        $premium = User::factory()->create(['subscription_tier' => 'premium']);
-        $plus = User::factory()->create(['subscription_tier' => 'premium_plus']);
+        $premium = $this->premiumUser();
+        $plus = $this->plusUser();
 
         // Premium: temas/fuentes sí; voces/early access NO.
         $this->assertFalse(Entitlements::can($free, 'premium_themes'));
@@ -40,13 +68,13 @@ class EntitlementsTest extends TestCase
         Sanctum::actingAs(User::factory()->create(['subscription_tier' => 'free']));
         $this->patchJson('/api/me/plus/voice', ['voice' => 'calida'])->assertForbidden();
 
-        Sanctum::actingAs(User::factory()->create(['subscription_tier' => 'premium']));
+        Sanctum::actingAs($this->premiumUser());
         $this->patchJson('/api/me/plus/voice', ['voice' => 'calida'])->assertForbidden();
     }
 
     public function test_plus_voice_endpoint_saves_for_plus(): void
     {
-        $plus = User::factory()->create(['subscription_tier' => 'premium_plus']);
+        $plus = $this->plusUser();
         Sanctum::actingAs($plus);
 
         $this->patchJson('/api/me/plus/voice', ['voice' => 'profunda'])
@@ -60,10 +88,10 @@ class EntitlementsTest extends TestCase
 
     public function test_advanced_profile_endpoint_requires_plus(): void
     {
-        Sanctum::actingAs(User::factory()->create(['subscription_tier' => 'premium']));
+        Sanctum::actingAs($this->premiumUser());
         $this->patchJson('/api/me/plus/profile', ['banner' => 'aurora'])->assertForbidden();
 
-        $plus = User::factory()->create(['subscription_tier' => 'premium_plus']);
+        $plus = $this->plusUser();
         Sanctum::actingAs($plus);
         $this->patchJson('/api/me/plus/profile', ['banner' => 'aurora'])->assertOk();
         $this->assertSame('aurora', $plus->fresh()->preferences['profile_banner']);
@@ -71,7 +99,7 @@ class EntitlementsTest extends TestCase
 
     public function test_advanced_profile_accepts_official_banners_and_no_banner(): void
     {
-        $plus = User::factory()->create(['subscription_tier' => 'premium_plus']);
+        $plus = $this->plusUser();
         Sanctum::actingAs($plus);
 
         $officialBanners = [
@@ -104,7 +132,7 @@ class EntitlementsTest extends TestCase
 
     public function test_advanced_profile_rejects_unknown_banner(): void
     {
-        $plus = User::factory()->create(['subscription_tier' => 'premium_plus']);
+        $plus = $this->plusUser();
         Sanctum::actingAs($plus);
 
         $this->patchJson('/api/me/plus/profile', ['banner' => 'inventado'])
@@ -115,7 +143,7 @@ class EntitlementsTest extends TestCase
 
     public function test_user_endpoint_exposes_plan_and_entitlements(): void
     {
-        $plus = User::factory()->create(['subscription_tier' => 'premium_plus']);
+        $plus = $this->plusUser();
         Sanctum::actingAs($plus);
 
         $this->getJson('/api/user')

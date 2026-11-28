@@ -7,18 +7,20 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
+        "anthropic-ai/sdk": "^1.6",
         "http-interop/http-factory-guzzle": "^1.2",
         "laravel/framework": "^12.0",
         "laravel/sanctum": "^4.0",
         "laravel/scout": "^11.2",
-        "laravel/socialite": "*",
+        "laravel/socialite": "^5.27",
         "laravel/tinker": "^2.10.1",
-        "league/flysystem-aws-s3-v3": "*",
+        "league/flysystem-aws-s3-v3": "^3.34",
         "meilisearch/meilisearch-php": "^1.16",
         "phpoffice/phpword": "^1.1",
         "resend/resend-laravel": "^1.4",
-        "spatie/laravel-permission": "*",
-        "stripe/stripe-php": "^20.2"
+        "spatie/laravel-permission": "^6.25",
+        "stripe/stripe-php": "^20.2",
+        "tecnickcom/tcpdf": "^6.11.4"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",

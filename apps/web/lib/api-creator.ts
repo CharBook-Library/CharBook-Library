@@ -360,12 +360,144 @@ export interface AdminUserListItem {
   creator_tier: string;
   creator_level: string;
   subscription_tier: "free" | "premium" | "premium_plus" | string;
+  plan: MembershipPlan;
+  membership_gift: AdminCurrentMembershipGift | null;
   account_status: AdminAccountStatus;
   account_status_changed_at: string | null;
   account_status_expires_at: string | null;
   roles: string[];
   reviews_count: number;
   favorites_count: number;
+  creator_gems: AdminCreatorGems | null;
+}
+
+export type MembershipPlan = "free" | "premium" | "premium_plus";
+
+export type GiftPlan = "premium" | "premium_plus";
+
+export interface AdminCurrentMembershipGift {
+  id: number;
+  plan: GiftPlan;
+  starts_at: string | null;
+  ends_at: string | null;
+}
+
+export interface AdminMembershipGift {
+  id: number;
+  plan: GiftPlan;
+  status: "active" | "revoked" | "expired" | "scheduled" | "invalid";
+  starts_at: string | null;
+  ends_at: string | null;
+  reason: string;
+  granted_by: { id: number; name: string } | null;
+  created_at: string | null;
+  revoked_at: string | null;
+  revoked_by: { id: number; name: string } | null;
+  revoke_reason: string | null;
+}
+
+export interface AdminMembershipGiftHistory {
+  data: AdminMembershipGift[];
+  meta: {
+    plan: MembershipPlan;
+    paid_plan: MembershipPlan;
+    gifted_plan: GiftPlan | null;
+    plans: GiftPlan[];
+    duration_days: number[];
+    limit: number;
+  };
+}
+
+export interface AdminMembershipGiftResult {
+  data: AdminMembershipGift;
+  plan: MembershipPlan;
+  message: string;
+}
+
+export interface AdminCreatorGems {
+  available: number;
+  pending: number;
+  can_receive: boolean;
+}
+
+export interface AdminGemsRates {
+  usd_per_gem: number;
+  currency: string;
+  exchange_rate: number | null;
+}
+
+export interface AdminReference {
+  label: string;
+  value: string;
+}
+
+export interface AdminUserPayment {
+  kind: "coin_purchase" | "subscription_invoice";
+  id: string;
+  created_at: string | null;
+  description: string;
+  amount_usd: number;
+  coins: number | null;
+  status: string;
+  status_label: string;
+  paid: boolean;
+  references: AdminReference[];
+}
+
+export interface AdminUserSubscription {
+  id: number;
+  plan: string;
+  plan_label: string;
+  status: string;
+  status_label: string;
+  current_period_end: string | null;
+  cancel_at_period_end: boolean;
+  created_at: string | null;
+  reference: string | null;
+}
+
+export interface AdminUserReversal {
+  id: number;
+  kind: string;
+  kind_label: string;
+  status: string;
+  amount_usd: number;
+  coins_removed: number;
+  created_at: string | null;
+  reference: string;
+}
+
+export interface AdminUserMovement {
+  id: number;
+  created_at: string | null;
+  type: string;
+  type_label: string;
+  currency: "premium" | "reward";
+  amount: number;
+  balance_after: number;
+  detail: string | null;
+}
+
+export interface AdminUserTransactions {
+  user: { id: number; name: string; username: string | null; email: string };
+  summary: {
+    premium_balance: number;
+    reward_balance: number;
+    plan: string | null;
+    plan_label: string;
+    coin_purchases: { count: number; usd: number; coins: number };
+    subscription_payments: { count: number; usd: number };
+    reversals: number;
+  };
+  subscriptions: AdminUserSubscription[];
+  payments: AdminUserPayment[];
+  reversals: AdminUserReversal[];
+  movements: {
+    data: AdminUserMovement[];
+    current_page: number;
+    last_page: number;
+    total: number;
+  };
 }
 
 export const staffApi = {
@@ -430,7 +562,12 @@ export const staffApi = {
       apiClient
         .get<{
           data: AdminUserListItem[];
-          meta: { current_page: number; last_page: number; total: number };
+          meta: {
+            current_page: number;
+            last_page: number;
+            total: number;
+            gems: AdminGemsRates | null;
+          };
         }>("/admin/users", { params })
         .then((r) => r.data),
 
@@ -438,6 +575,11 @@ export const staffApi = {
       apiClient
         .get<{ data: Record<string, unknown> }>(`/admin/users/${id}`)
         .then((r) => r.data.data),
+
+    transactions: (id: number, page = 1) =>
+      apiClient
+        .get<AdminUserTransactions>(`/admin/users/${id}/transactions`, { params: { page } })
+        .then((r) => r.data),
 
     updateRoles: (id: number, role: string, action: "assign" | "remove") =>
       apiClient
@@ -466,11 +608,24 @@ export const staffApi = {
         }>(`/admin/users/${id}/creator-tier`, { level })
         .then((r) => r.data),
 
-    setMembership: (id: number, tier: "free" | "premium" | "premium_plus") =>
+    membershipGifts: (id: number) =>
       apiClient
-        .patch<{ subscription_tier: string; message: string }>(
-          `/admin/users/${id}/membership`,
-          { tier }
+        .get<AdminMembershipGiftHistory>(`/admin/users/${id}/membership-gifts`)
+        .then((r) => r.data),
+
+    grantMembershipGift: (
+      id: number,
+      input: { plan: GiftPlan; days: number; reason: string }
+    ) =>
+      apiClient
+        .post<AdminMembershipGiftResult>(`/admin/users/${id}/membership-gifts`, input)
+        .then((r) => r.data),
+
+    revokeMembershipGift: (id: number, giftId: number, reason: string) =>
+      apiClient
+        .post<AdminMembershipGiftResult>(
+          `/admin/users/${id}/membership-gifts/${giftId}/revoke`,
+          { reason }
         )
         .then((r) => r.data),
 
@@ -495,7 +650,7 @@ export const staffApi = {
 
     grantCoins: (
       id: number,
-      input: { currency: "premium"; amount: number; reason?: string }
+      input: { currency: "reward"; amount: number; reason?: string }
     ) =>
       apiClient
         .post<{
@@ -505,6 +660,21 @@ export const staffApi = {
           balance_after: number;
           message: string;
         }>(`/admin/users/${id}/coins`, input)
+        .then((r) => r.data),
+
+    grantGems: (
+      id: number,
+      input: { amount: number; reason: string; idempotency_key: string }
+    ) =>
+      apiClient
+        .post<{
+          transaction_id: number;
+          amount: number;
+          usd_value: number;
+          creator_gems: Pick<AdminCreatorGems, "available" | "pending">;
+          duplicate: boolean;
+          message: string;
+        }>(`/admin/users/${id}/gems`, input)
         .then((r) => r.data),
   },
 

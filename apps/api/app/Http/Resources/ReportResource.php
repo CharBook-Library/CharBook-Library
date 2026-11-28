@@ -28,6 +28,7 @@ class ReportResource extends JsonResource
                 'id' => $this->resolver->id,
                 'name' => $this->resolver->name,
             ] : null),
+            'target' => $this->when($this->resource->targetSummary !== null, fn () => $this->resource->targetSummary),
             'created_at' => $this->created_at?->toIso8601String(),
             'resolved_at' => $this->resolved_at?->toIso8601String(),
         ];

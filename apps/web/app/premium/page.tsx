@@ -3,7 +3,7 @@ import { RouteLoading } from "@/components/route-loading";
 import { PremiumClient } from "./premium-client";
 
 export const metadata = {
-  title: "CharBook Premium | CharBook Library",
+  title: "CharBook Premium",
   description: "Planes Gratis, Premium y Premium Plus para leer mejor y apoyar a tus creadores favoritos.",
 };
 

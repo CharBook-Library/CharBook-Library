@@ -11,6 +11,7 @@ import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authApi } from "@/lib/api-auth";
 import { setClientToken } from "@/lib/auth";
+import { safeLocalReturnPath } from "@/lib/server/oauth-policy";
 
 type TwoFactorMethod = "totp" | "email" | "recovery";
 type AuthError = AxiosError<{
@@ -41,7 +42,7 @@ function LoginPageContent() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const params = useSearchParams();
-  const next = params.get("next") || "/";
+  const next = safeLocalReturnPath(params.get("next"));
   const oauthChallenge = params.get("oauth_challenge");
   const oauthMethods = availableMethods((params.get("oauth_methods") ?? "").split(","));
 
@@ -155,16 +156,17 @@ function LoginPageContent() {
             >
               <FieldIcon icon={Mail}>
                 <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-                  placeholder="tucorreo@ejemplo.com" className={inputCls} autoComplete="email" />
+                  placeholder="tucorreo@ejemplo.com" className={inputCls} autoComplete="email"
+                  aria-label="Correo electrónico" />
               </FieldIcon>
 
               <FieldIcon icon={Lock}>
                 <input type={showPwd ? "text" : "password"} required value={password}
                   onChange={(e) => setPassword(e.target.value)} placeholder="Contraseña"
-                  className={inputCls} autoComplete="current-password" />
+                  className={inputCls} autoComplete="current-password" aria-label="Contraseña" />
                 <button type="button" onClick={() => setShowPwd(!showPwd)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  aria-label={showPwd ? "Ocultar" : "Mostrar"}>
+                  aria-label={showPwd ? "Ocultar contraseña" : "Mostrar contraseña"} aria-pressed={showPwd}>
                   {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </FieldIcon>
@@ -221,6 +223,9 @@ function LoginPageContent() {
               onSubmit={(e) => { e.preventDefault(); verify2fa.mutate(); }}>
               <input type="text" value={twoFaCode} onChange={(e) => setTwoFaCode(e.target.value)}
                 placeholder={twoFaMethod === "recovery" ? "XXXXX-XXXXX" : "000000"}
+                aria-label={twoFaMethod === "recovery" ? "Código de recuperación" : "Código de verificación"}
+                inputMode={twoFaMethod === "recovery" ? "text" : "numeric"}
+                autoComplete="one-time-code"
                 className={`${inputCls} text-center tracking-widest`} autoFocus />
               <Button type="submit" size="lg" className="w-full" disabled={verify2fa.isPending || !twoFaCode}>
                 {verify2fa.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verificar"}
@@ -250,7 +255,7 @@ const inputCls = "h-11 w-full rounded-md border border-border/60 bg-background p
 function FieldIcon({ icon: Icon, children }: { icon: LucideIcon; children: React.ReactNode }) {
   return (
     <div className="relative">
-      <Icon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+      <Icon aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
       {children}
     </div>
   );

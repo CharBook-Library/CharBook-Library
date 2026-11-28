@@ -2,12 +2,14 @@
 
 namespace App\Notifications;
 
+use App\Notifications\Concerns\BuildsCodeMail;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 class TwoFactorEmailCodeNotification extends Notification
 {
+    use BuildsCodeMail;
     use Queueable;
 
     public function __construct(public string $code) {}
@@ -19,13 +21,15 @@ class TwoFactorEmailCodeNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)
-            ->subject('Codigo de seguridad - CharBook Library')
-            ->greeting("Hola, {$notifiable->name}")
-            ->line('Usa este codigo para confirmar una accion de seguridad en tu cuenta:')
-            ->line("**{$this->code}**")
-            ->line('Expira en 10 minutos.')
-            ->line('Si no solicitaste este codigo, ignora este correo y cambia tu contrasena.')
-            ->salutation('- Equipo CharBook');
+        return $this->codeMail('Código de seguridad — CharBook Library', [
+            'preheader' => 'Tu código de seguridad de CharBook. Vence en 10 minutos.',
+            'eyebrow' => 'Código de seguridad',
+            'heading' => 'Confirma que eres tú',
+            'name' => $notifiable->name,
+            'intro' => 'Usa este código para iniciar sesión o confirmar una acción de seguridad en tu cuenta.',
+            'code' => $this->code,
+            'expiry' => 'Vence en 10 minutos.',
+            'note' => 'Si no pediste este código, alguien podría conocer tu contraseña: cámbiala cuanto antes.',
+        ]);
     }
 }

@@ -17,11 +17,36 @@ return Application::configure(basePath: dirname(__DIR__))
         // desde Next.js cross-origin, no con cookies de sesión.
 
         // ===== Middleware global =====
+        $middleware->append(\App\Http\Middleware\RequireConfiguredWebhookSecrets::class);
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
 
         // La API siempre responde JSON: garantiza 401/403/422 limpios en vez
         // de intentar redirigir a la ruta web 'login' (que daría 500).
-        $middleware->api(prepend: [\App\Http\Middleware\ForceJsonAccept::class]);
+        $middleware->api(prepend: [
+            \App\Http\Middleware\ForceJsonAccept::class,
+        ]);
+
+        // Monitoreo ligero: contadores diarios de requests/4xx/5xx para el
+        // panel de salud del sistema (best-effort, nunca rompe la petición).
+        // PREPEND: debe envolver a SubstituteBindings para contar también los
+        // 404 de route-model-binding, que se lanzan antes de los "append".
+        $middleware->api(prepend: [
+            \App\Http\Middleware\RecordRequestMetrics::class,
+        ]);
+
+        // Correlación de logs: request_id único por petición en TODO log
+        // (Log::withContext) + cabecera X-Request-Id en la respuesta. PREPEND
+        // para que hasta los errores más tempranos queden correlacionados.
+        $middleware->api(prepend: [
+            \App\Http\Middleware\AssignRequestId::class,
+        ]);
+
+        // En produccion, CACHE_STORE=redis activa el limitador atomico de
+        // Redis. El fallback local (database/array) conserva el middleware
+        // estandar y no exige instalar Redis para desarrollar.
+        if (env('CACHE_STORE', 'database') === 'redis') {
+            $middleware->throttleWithRedis();
+        }
 
         // ===== Aliases =====
         $middleware->alias([
@@ -29,23 +54,33 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => \Spatie\Permission\Middleware\PermissionMiddleware::class,
             'role_or_permission' => \Spatie\Permission\Middleware\RoleOrPermissionMiddleware::class,
             'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
+            'super_admin' => \App\Http\Middleware\EnsureUserIsSuperAdmin::class,
             'staff' => \App\Http\Middleware\EnsureUserIsStaff::class,
             'verified.email' => \App\Http\Middleware\EnsureEmailVerified::class,
             'entitlement' => \App\Http\Middleware\EnsureEntitlement::class,
+            'legal.current' => \App\Http\Middleware\EnsureLegalAccepted::class,
+            'account.active' => \App\Http\Middleware\EnsureAccountIsActive::class,
+            'etag' => \App\Http\Middleware\SetCatalogETag::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        // Respuestas JSON consistentes para errores en peticiones API
+        // Respuestas JSON consistentes para errores en peticiones API.
         $exceptions->shouldRenderJsonWhen(function ($request) {
             return $request->is('api/*') || $request->expectsJson();
         });
 
         // Sin esto, una petición a una ruta auth:sanctum sin token intenta
-        // redirigir a la ruta web 'login' (inexistente) → 500 con stack trace.
-        // En la API siempre debe devolver 401 JSON limpio.
-        $exceptions->render(function (\Illuminate\Auth\AuthenticationException $e, $request) {
+        // redirigir a la ruta web 'login' (inexistente) y ocasiona un error 500.
+        // En la API siempre debe devolver un error 401 en formato JSON.
+        $exceptions->render(function (
+            \Illuminate\Auth\AuthenticationException $e,
+            $request
+        ) {
             if ($request->is('api/*')) {
-                return response()->json(['message' => 'No autenticado.'], 401);
+                return response()->json([
+                    'message' => 'No autenticado.',
+                ], 401);
             }
         });
-    })->create();
+    })
+    ->create();

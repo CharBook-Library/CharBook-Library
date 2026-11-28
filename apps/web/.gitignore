@@ -46,6 +46,3 @@ next-env.d.ts
 # *.txt porque ocultaría documentación legítima del proyecto.
 storage_devlog*.txt
 devlog*.txt
-
-# Plantilla pública de variables (sin secretos)
-!.env.example

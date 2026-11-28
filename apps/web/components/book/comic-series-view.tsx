@@ -7,9 +7,9 @@ import { FavoriteButton } from "@/components/social/favorite-button";
 import { ReadingStatusButton } from "@/components/social/reading-status-button";
 import { AddToAnthologyButton } from "@/components/anthology/add-to-anthology-button";
 import { ReportButton } from "@/components/report/report-button";
-import { DownloadWorkButton } from "@/components/book/download-work-button";
 import { CreatorBadge } from "@/components/creator/creator-badge";
 import { ComicEpisodeList } from "@/components/book/comic-episode-list";
+import { BookCover } from "@/components/book/book-cover";
 import type { BookDetail, Category, ChapterSummary, CreatorLevel } from "@/lib/types";
 
 type AccessInfo = { access: boolean; reason: string; coin_price: number };
@@ -67,13 +67,7 @@ export function ComicSeriesView({
 
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
             <div className="relative aspect-[2/3] w-36 shrink-0 overflow-hidden rounded-xl border border-border/60 shadow-2xl sm:w-44">
-              {book.cover ? (
-                <Image src={book.cover} alt={book.title} fill sizes="176px" className="object-cover" priority />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
-                  <BookImage className="h-10 w-10" />
-                </div>
-              )}
+              <BookCover src={book.cover} title={book.title} sizes="176px" className="object-cover" priority />
             </div>
 
             <div className="min-w-0">
@@ -107,8 +101,7 @@ export function ComicSeriesView({
                   className="mt-2 inline-flex items-center gap-1.5 text-sm hover:text-primary"
                 >
                   {book.creator.avatar && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={book.creator.avatar} alt="" className="h-5 w-5 rounded-full border border-border/60" />
+                    <Image src={book.creator.avatar} alt="" width={20} height={20} className="h-5 w-5 rounded-full border border-border/60" />
                   )}
                   <span className="font-medium">{book.creator.name}</span>
                   <CreatorBadge level={book.creator.creator_level} size="xs" iconOnly />
@@ -156,7 +149,6 @@ export function ComicSeriesView({
                   size="lg"
                 />
                 <AddToAnthologyButton bookId={book.id} size="lg" />
-                {book.allow_download && <DownloadWorkButton slug={book.slug} title={book.title} />}
                 <ReportButton targetType="book" targetId={book.id} variant="full" />
               </div>
             </div>

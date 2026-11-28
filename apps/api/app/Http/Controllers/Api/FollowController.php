@@ -38,6 +38,17 @@ class FollowController extends Controller
 
         $alreadyFollowing = $me->isFollowing($user);
 
+        // Bloqueos: si el target me bloqueó no puedo seguirlo; si yo lo
+        // bloqueé, primero debo desbloquearlo. (El unfollow sí se permite.)
+        if (! $alreadyFollowing) {
+            if ($user->hasBlocked($me)) {
+                return response()->json(['message' => 'No puedes seguir a este usuario.'], 403);
+            }
+            if ($me->hasBlocked($user)) {
+                return response()->json(['message' => 'Has bloqueado a este usuario. Desbloquéalo primero.'], 422);
+            }
+        }
+
         // CASO 1: ya lo sigo → unfollow (sin importar privacidad)
         if ($alreadyFollowing) {
             $me->following()->detach($user->id);
@@ -222,9 +233,13 @@ class FollowController extends Controller
     public function followers(Request $request, User $user): JsonResponse
     {
         $followers = $user->followers()
+            ->withCreatorLevelData() // evita el N+1 de creator_level al serializar
             ->orderByDesc('follows.created_at')
             ->paginate(24)
             ->withQueryString();
+
+        // Una sola consulta de seguimiento para la página actual (sin N+1).
+        User::markFollowedBy($followers->getCollection(), $request->user('sanctum'));
 
         return UserCardResource::collection($followers)->response();
     }
@@ -235,9 +250,13 @@ class FollowController extends Controller
     public function following(Request $request, User $user): JsonResponse
     {
         $following = $user->following()
+            ->withCreatorLevelData() // evita el N+1 de creator_level al serializar
             ->orderByDesc('follows.created_at')
             ->paginate(24)
             ->withQueryString();
+
+        // Una sola consulta de seguimiento para la página actual (sin N+1).
+        User::markFollowedBy($following->getCollection(), $request->user('sanctum'));
 
         return UserCardResource::collection($following)->response();
     }

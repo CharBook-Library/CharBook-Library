@@ -1,5 +1,4 @@
 import Link from "next/link";
-import Image from "next/image";
 import {
   Megaphone,
   Lightbulb,
@@ -11,6 +10,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { BookCover } from "@/components/book/book-cover";
 import type {
   CreatorWidget,
   CreatorWidgetGroups,
@@ -273,13 +273,7 @@ function NewArrivalList({ items }: { items: CreatorWidget[] }) {
                 href={`/libro/${w.book.slug}`}
                 className="relative h-20 w-14 shrink-0 overflow-hidden rounded-md border border-border/40"
               >
-                <Image
-                  src={w.book.cover}
-                  alt={w.book.title}
-                  fill
-                  sizes="56px"
-                  className="object-cover"
-                />
+                <BookCover src={w.book.cover} title={w.book.title} sizes="56px" compact className="object-cover" />
               </Link>
             ) : (
               <div className="h-20 w-14 shrink-0 rounded-md bg-primary/15 flex items-center justify-center">

@@ -10,8 +10,10 @@ use App\Models\CoinTransaction;
 use App\Models\Unlock;
 use App\Models\Wallet;
 use App\Services\AdRewardService;
+use App\Services\BookAccessPolicy;
 use App\Services\PlatformSettings;
 use App\Services\ReadingEventService;
+use App\Services\Summaries\AiSummaries;
 use App\Services\UnlockService;
 use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
@@ -29,6 +31,7 @@ class MonetizationController extends Controller
         private readonly UnlockService $unlocks,
         private readonly ReadingEventService $readingEvents,
         private readonly AdRewardService $adRewards,
+        private readonly BookAccessPolicy $access,
     ) {}
 
     /** GET /wallet — saldos + plan + límites del día. */
@@ -36,17 +39,36 @@ class MonetizationController extends Controller
     {
         $user = $request->user();
         $wallet = Wallet::firstOrCreate(['user_id' => $user->id]);
+        $plan = $this->unlocks->activePlan($user);
+        $streak = $this->wallets->loginStreak($user->id);
 
         return response()->json([
             'premium_balance' => (int) $wallet->premium_balance,
             'reward_balance' => (int) $wallet->reward_balance,
-            'plan' => $this->unlocks->activePlan($user),
+            'plan' => $plan,
+            'unlock_discount_pct' => $plan ? (int) PlatformSettings::get('subs.premium_unlock_discount_pct') : 0,
             'reward_limits' => [
                 'daily_cap' => (int) PlatformSettings::get('rewards.daily_cap'),
                 'earned_today' => $this->wallets->rewardEarnedToday($user->id),
                 'ad_daily_cap' => (int) PlatformSettings::get('rewards.ad_daily_cap'),
                 'ads_today' => AdReward::where('user_id', $user->id)->where('status', 'confirmed')->whereDate('confirmed_at', today())->count(),
                 'max_pct_per_unlock' => (int) PlatformSettings::get('rewards.max_pct_per_unlock'),
+                'weekly_cap' => (int) PlatformSettings::get('rewards.weekly_cap'),
+                'earned_this_week' => $this->wallets->rewardEarnedThisWeek($user->id),
+            ],
+            'rewards' => [
+                'daily_login' => (int) PlatformSettings::get('rewards.login_daily'),
+                'daily_claimed' => $streak['claimed_today'],
+                'per_ad' => (int) PlatformSettings::get('rewards.per_ad'),
+                'book_complete' => (int) PlatformSettings::get('rewards.book_complete'),
+                'streak_bonus' => (int) PlatformSettings::get('rewards.streak_7'),
+                'streak_length' => WalletService::STREAK_DAYS,
+                'streak_days' => $streak['days'],
+                'plus_monthly' => (int) PlatformSettings::get('subs.plus_monthly_coins'),
+            ],
+            'ads' => [
+                'available' => $this->adsAvailable(),
+                'test_mode' => $this->devAutoconfirmAllowed(),
             ],
         ]);
     }
@@ -69,10 +91,36 @@ class MonetizationController extends Controller
         ]);
     }
 
+    public function plans(): JsonResponse
+    {
+        return response()->json([
+            'data' => [
+                'currency' => 'USD',
+                'interval' => 'month',
+                'auto_renews' => true,
+                'premium' => [
+                    'price_usd' => (float) PlatformSettings::get('subs.premium_price_usd'),
+                ],
+                'premium_plus' => [
+                    'price_usd' => (float) PlatformSettings::get('subs.premium_plus_price_usd'),
+                    'monthly_reward_coins' => (int) PlatformSettings::get('subs.plus_monthly_coins'),
+                ],
+                'premium_unlock_discount_pct' => (int) PlatformSettings::get('subs.premium_unlock_discount_pct'),
+                'ai_summaries_available' => AiSummaries::operational(),
+            ],
+        ]);
+    }
+
     /** GET /books/{slug}/access — mapa de paywall por capítulo para el lector web. */
     public function bookAccess(Request $request, Book $book): JsonResponse
     {
         $user = $request->user('sanctum');
+
+        // Puerta de visibilidad: no exponer capítulos, precios ni paywall de una obra
+        // oculta/borrador/soft-deleted a un visor general (solo propietario/staff).
+        // 404 para no divulgar su existencia.
+        $this->access->assertViewable($user, $book);
+
         $chapters = $book->chapters()->where('is_published', true)->orderBy('number')->get();
 
         $map = $chapters->map(function ($c) use ($user, $book) {
@@ -93,8 +141,51 @@ class MonetizationController extends Controller
                 'pack_discount_pct' => data_get($book->monetization, 'pack_discount_pct', new \stdClass),
                 'in_unlimited_catalog' => (bool) $book->in_unlimited_catalog,
             ],
+            'work' => $this->workBlock($user, $book),
             'plan' => $this->unlocks->activePlan($user),
         ]);
+    }
+
+    /** POST /books/{slug}/purchase { use_reward?, expected_total, idempotency_key } */
+    public function purchaseWork(Request $request, Book $book): JsonResponse
+    {
+        $data = $request->validate([
+            'use_reward' => 'sometimes|integer|min:0',
+            'expected_total' => 'required|integer|min:0',
+            'idempotency_key' => 'required|string|max:80',
+        ]);
+
+        abort_unless($book->isPubliclyVisible(), 404);
+
+        $user = $request->user();
+        if ($this->unlocks->hasWorkPurchase($user, $book)) {
+            return response()->json(['message' => 'Ya compraste esta obra.', 'work' => $this->workBlock($user, $book)]);
+        }
+
+        $result = $this->unlocks->purchaseWork(
+            $user,
+            $book,
+            (int) ($data['use_reward'] ?? 0),
+            $data['idempotency_key'],
+            (int) $data['expected_total'],
+        );
+
+        return response()->json($result + ['work' => $this->workBlock($user, $book)], 201);
+    }
+
+    private function workBlock($user, Book $book): array
+    {
+        $access = $this->unlocks->workAccess($user, $book);
+
+        return [
+            'is_paid' => $book->isPaidWork(),
+            'price' => $access['price'],
+            'access' => $access['access'],
+            'reason' => $access['reason'],
+            'purchased' => $access['purchased'],
+            'pricing' => $this->unlocks->workPurchasePrice($user, $book),
+            'max_reward_pct' => (int) PlatformSettings::get('rewards.max_pct_per_unlock'),
+        ];
     }
 
     /** POST /chapters/{chapter}/unlock { use_reward?, idempotency_key } */
@@ -102,6 +193,7 @@ class MonetizationController extends Controller
     {
         $data = $request->validate([
             'use_reward' => 'sometimes|integer|min:0',
+            'expected_total' => 'sometimes|integer|min:0',
             'idempotency_key' => 'required|string|max:80',
         ]);
 
@@ -119,6 +211,7 @@ class MonetizationController extends Controller
             null,
             (int) ($data['use_reward'] ?? 0),
             $data['idempotency_key'],
+            isset($data['expected_total']) ? (int) $data['expected_total'] : null,
         );
 
         return response()->json($result, 201);
@@ -159,6 +252,7 @@ class MonetizationController extends Controller
             'size' => 'required|integer|min:2|max:50',
             'from_chapter' => 'sometimes|integer|min:1',
             'use_reward' => 'sometimes|integer|min:0',
+            'expected_total' => 'sometimes|integer|min:0',
             'idempotency_key' => 'required|string|max:80',
         ]);
 
@@ -191,6 +285,7 @@ class MonetizationController extends Controller
             $data['size'],
             (int) ($data['use_reward'] ?? 0),
             $data['idempotency_key'],
+            isset($data['expected_total']) ? (int) $data['expected_total'] : null,
         );
 
         return response()->json($result, 201);
@@ -211,14 +306,44 @@ class MonetizationController extends Controller
     public function dailyLogin(Request $request): JsonResponse
     {
         $user = $request->user();
+
+        if ($this->wallets->dailyLoginClaimedToday($user->id)) {
+            return response()->json([
+                'granted' => 0,
+                'streak_bonus' => 0,
+                'already_claimed' => true,
+                'streak_days' => $this->wallets->loginStreak($user->id)['days'],
+            ]);
+        }
+
         $granted = $this->wallets->creditRewardCapped(
             $user->id,
             (int) PlatformSettings::get('rewards.login_daily'),
             'daily_login',
-            'daily_login:' . $user->id . ':' . today()->toDateString(),
+            $this->wallets->dailyLoginKey($user->id),
         );
+        if ($granted === 0) {
+            $this->wallets->move($user->id, 'reward', 0, 'daily_login', $this->wallets->dailyLoginKey($user->id));
+        }
 
-        return response()->json(['granted' => $granted]);
+        $streak = $this->wallets->loginStreak($user->id);
+        $bonusAmount = (int) PlatformSettings::get('rewards.streak_7');
+        $streakBonus = 0;
+        if ($granted > 0 && $bonusAmount > 0 && $streak['days'] >= WalletService::STREAK_DAYS && ! $streak['completed_today']) {
+            $streakBonus = $this->wallets->creditRewardCapped(
+                $user->id,
+                $bonusAmount,
+                'streak',
+                'streak_7:'.$user->id.':'.today()->toDateString(),
+            );
+        }
+
+        return response()->json([
+            'granted' => $granted,
+            'streak_bonus' => $streakBonus,
+            'already_claimed' => false,
+            'streak_days' => $streak['days'],
+        ]);
     }
 
     /** POST /reading-events { book_id, chapter_id?, milestone, seconds, scroll_pct } */
@@ -251,11 +376,20 @@ class MonetizationController extends Controller
             'placement' => 'required|string|in:' . implode(',', AdRewardService::PLACEMENTS),
         ]);
 
+        if (! $this->adsAvailable()) {
+            throw ValidationException::withMessages([
+                'ads' => ['Los anuncios con recompensa todavía no están disponibles.'],
+            ]);
+        }
+
         $session = $this->adRewards->createSession($request->user(), $data['placement']);
 
-        // Modo dev: confirmar sin SSV real del proveedor
-        if (PlatformSettings::get('ads.dev_autoconfirm')) {
-            $result = $this->adRewards->confirm($session->nonce, ['dev' => true]);
+        // Modo dev: confirmar sin SSV real del proveedor. SOLO en local/testing:
+        // el gate de entorno va en CÓDIGO, no solo en el setting, para que un
+        // `ads.dev_autoconfirm=true` dejado por error en producción NUNCA acredite
+        // monedas sin anuncio (mismo criterio fail-closed que el webhook de Stripe).
+        if ($this->devAutoconfirmAllowed()) {
+            $result = $this->adRewards->confirm($session->nonce, ['dev' => true], trusted: true);
             return response()->json(['nonce' => $session->nonce, 'dev_confirmed' => true] + $result, 201);
         }
 
@@ -264,20 +398,57 @@ class MonetizationController extends Controller
 
     /**
      * GET /ads/ssv-callback — callback servidor-a-servidor del proveedor (AdMob SSV).
-     * En producción: verificar la firma del proveedor ANTES de confirmar.
+     *
+     * Este endpoint es PÚBLICO y el `nonce` se le entregó antes al cliente, así que
+     * NO se puede confiar en él por sí solo: se acredita SOLO si el AdSsvVerifier
+     * valida la firma criptográfica del proveedor. Mientras no haya un verificador
+     * real enlazado (hoy: NullAdSsvVerifier), producción rechaza el callback
+     * (fail-closed) y solo local/testing permite el bypass de desarrollo. Sin
+     * esto, cualquiera cobraría recompensas sin ver el anuncio.
      */
-    public function adSsvCallback(Request $request): JsonResponse
+    public function adSsvCallback(Request $request, \App\Contracts\AdSsvVerifier $ssv): JsonResponse
     {
         $nonce = (string) $request->query('custom_data', $request->query('nonce', ''));
         if (! $nonce) {
             return response()->json(['ok' => false], 400);
         }
 
+        $verified = $ssv->verify($request->query());
+
+        // Bypass de desarrollo: solo cuando NO hay verificador real, en local/testing
+        // y con el setting activo. En producción esto es siempre false.
+        $devBypass = ! $verified && $this->devAutoconfirmAllowed();
+
+        if (! $verified && ! $devBypass) {
+            \Illuminate\Support\Facades\Log::channel('security')->warning(
+                '[ads] Callback SSV sin firma verificada — rechazado (fail-closed).',
+                ['provider' => $ssv->provider(), 'ip' => $request->ip()],
+            );
+            return response()->json(['ok' => false], 403);
+        }
+
         try {
-            $result = $this->adRewards->confirm($nonce, $request->query());
+            $result = $this->adRewards->confirm($nonce, $request->query(), trusted: true);
             return response()->json(['ok' => true] + $result);
         } catch (ValidationException) {
             return response()->json(['ok' => false], 422);
         }
+    }
+
+    /**
+     * ¿Se permite el autoconfirm de anuncios sin SSV real? SOLO en local/testing
+     * y con el setting `ads.dev_autoconfirm` activo. En producción SIEMPRE false,
+     * pase lo que pase con el setting (fail-closed por entorno).
+     */
+    private function devAutoconfirmAllowed(): bool
+    {
+        return app()->environment(['local', 'testing'])
+            && (bool) PlatformSettings::get('ads.dev_autoconfirm');
+    }
+
+    private function adsAvailable(): bool
+    {
+        return (bool) PlatformSettings::get('ads.enabled')
+            && ($this->devAutoconfirmAllowed() || app(\App\Contracts\AdSsvVerifier::class)->operational());
     }
 }

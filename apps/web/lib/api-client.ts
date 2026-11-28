@@ -31,6 +31,9 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401) {
       console.warn("[apiClient] 401 — token inválido o expirado");
     }
+    if (error.response?.status === 428 && error.response?.data?.code === "legal_acceptance_required" && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("charbook:legal-required"));
+    }
     return Promise.reject(error);
   }
 );

@@ -50,6 +50,11 @@ export interface BookDetail extends BookListItem {
   file_link: string | null;
   file_type: "pdf" | "epub" | "both";
   file_size: number | null;
+  work_coin_price?: number;
+  is_paid?: boolean;
+  allow_download?: boolean;
+  download_formats?: ("pdf" | "epub")[];
+  allow_ai_summaries?: boolean;
   price: string | null;
   isbn_10: string | null;
   isbn_13: string | null;
@@ -183,7 +188,25 @@ export interface CreatorApplication {
 }
 
 export type ReportTargetType =
-  | "book" | "review" | "comment" | "user" | "salon_post" | "work" | "chapter";
+  | "book" | "review" | "comment" | "user" | "salon_post" | "work" | "chapter"
+  | "activity_comment";
+
+export interface ReportTargetSummary {
+  type: ReportTargetType;
+  id: number;
+  label: string;
+  exists: boolean;
+  deleted: boolean;
+  title: string;
+  excerpt: string | null;
+  context: string | null;
+  url: string | null;
+  image: string | null;
+  status: string | null;
+  rating: number | null;
+  owner: { id: number; name: string; username: string | null; avatar: string | null } | null;
+  can: { warn: boolean; hide: boolean; delete: boolean };
+}
 
 export type ReportReason =
   | "spam" | "abuse" | "copyright" | "illegal"
@@ -208,6 +231,7 @@ export interface Report {
     id: number; name: string; username: string; avatar: string | null;
   };
   resolver?: { id: number; name: string } | null;
+  target?: ReportTargetSummary | null;
   created_at: string;
   resolved_at: string | null;
 }
@@ -459,7 +483,7 @@ export interface BookListParams {
   search?: string;
   category?: string;
   author?: string;
-  access_type?: "free" | "premium";
+  access_type?: "free" | "premium" | "paid";
   language?: string;
   sort?: "recent" | "popular" | "rating" | "title";
   page?: number;
@@ -538,6 +562,7 @@ export interface MyWork {
   work_format?: "serie" | "libro_completo" | "comic" | null;
   monetization?: WorkMonetization | null;
   in_unlimited_catalog?: boolean;
+  work_coin_price?: number;
   created_at: string;
   updated_at: string;
 }
@@ -546,6 +571,8 @@ export interface WorkMonetization {
   free_chapters?: number;
   packs?: number[];
   pack_discount_pct?: Record<string, number>;
+  wait_unlock_enabled?: boolean;
+  wait_unlock_hours?: number;
 }
 
 export interface CreateWorkInput {
@@ -561,6 +588,7 @@ export interface CreateWorkInput {
   is_original: boolean;
   /** Obligatorio en el wizard: si la obra se puede descargar (EPUB) o no. */
   allow_download?: boolean;
+  allow_ai_summaries?: boolean;
   cover_url?: string | null;
   submit_for_review?: boolean;
 }
@@ -775,6 +803,7 @@ export interface ChapterFull {
     work_format?: "serie" | "libro_completo" | "comic" | null;
     author_note_start: string | null;
     author_note_end: string | null;
+    allow_ai_summaries?: boolean;
     /** No siempre lo devuelve el API; el lector lo usa de forma opcional. */
     author?: { name: string } | null;
   };

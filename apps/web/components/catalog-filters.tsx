@@ -74,6 +74,7 @@ export function CatalogFilters({ categories, total }: CatalogFiltersProps) {
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Buscar título, autor, ISBN..."
+            aria-label="Buscar en el catálogo"
             className="h-11 rounded-full border-border/60 bg-card pl-10 pr-24 text-base"
           />
           <Button
@@ -88,6 +89,7 @@ export function CatalogFilters({ categories, total }: CatalogFiltersProps) {
         <select
           value={currentSort}
           onChange={(e) => update({ sort: e.target.value })}
+          aria-label="Ordenar resultados"
           className="h-11 rounded-md border border-border/60 bg-card px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
         >
           <option value="recent">Más recientes</option>
@@ -134,11 +136,12 @@ export function CatalogFilters({ categories, total }: CatalogFiltersProps) {
               </FilterGroup>
 
               <FilterGroup label="Tipo de acceso">
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {[
                     { v: "", label: "Todos" },
                     { v: "free", label: "Gratis" },
                     { v: "premium", label: "Premium" },
+                    { v: "paid", label: "De pago" },
                   ].map((opt) => (
                     <Button
                       key={opt.v}
@@ -218,7 +221,7 @@ export function CatalogFilters({ categories, total }: CatalogFiltersProps) {
         )}
         {currentAccess && (
           <ActiveChip
-            label={currentAccess === "free" ? "Gratis" : "Premium"}
+            label={currentAccess === "free" ? "Gratis" : currentAccess === "paid" ? "De pago" : "Premium"}
             onRemove={() => update({ access_type: null })}
           />
         )}

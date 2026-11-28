@@ -14,7 +14,7 @@ class PlatformSettings
 {
     public const DEFAULTS = [
         // Reparto de ingresos (NO 60/40 fijo; por nivel de creador)
-        'revenue_split' => ['default' => 70, 'by_creator_level' => ['basic' => 60, 'verified' => 70, 'featured' => 75]],
+        'revenue_split' => ['default' => 70, 'by_creator_level' => ['basic' => 70, 'verified' => 70, 'featured' => 75]],
 
         // Valor económico de las monedas
         'coins.premium_usd_per_coin' => 0.0099, // tasa media de referencia para splits
@@ -26,6 +26,7 @@ class PlatformSettings
         'subs.premium_price_usd' => 4.99,
         'subs.premium_plus_price_usd' => 9.99,
         'subs.premium_unlock_discount_pct' => 10, // descuento de Premium en desbloqueos
+        'subs.plus_monthly_coins' => 30,
 
         // Anti-inflación de CharCoins Reward
         'rewards.daily_cap' => 10,
@@ -42,13 +43,25 @@ class PlatformSettings
         'reading.daily_valid_chapters' => 60,
 
         // Retiros (Stripe Connect)
-        'payouts.min_usd' => 50,
+        'payouts.min_usd' => 25,
         'payouts.fee_pct' => 0,
         'payouts.max_per_week' => 1,
         'payouts.hold_days' => 7, // retención antifraude/chargebacks
+        'payouts.currency' => 'mxn',
+        'payouts.usd_exchange_rate' => null,
+        'payouts.connect_country' => 'MX',
+        'payouts.auto_enabled' => false,
+        'payouts.auto_day' => 1,
 
         // Creator Fund
-        'fund.premium_plus_pct' => 50,
+        'fund.subscription_pct' => 50,
+        'fund.hold_days' => 35,
+
+        'fees.sales_vat_pct' => 16,
+        'fees.card_pct' => 6.1,
+        'fees.card_fixed_mxn' => 3,
+        'fees.fee_vat_pct' => 16,
+        'fees.billing_pct' => 0.7,
 
         // Anuncios
         'ads.enabled' => true,
@@ -56,8 +69,12 @@ class PlatformSettings
 
         // Precios de capítulo (economía sostenible)
         'pricing.chapter_max_price' => 50,        // tope duro por capítulo
-        'pricing.chapter_recommended_min' => 5,   // sugerencia UI
-        'pricing.chapter_recommended_max' => 15,  // sugerencia UI
+        'pricing.chapter_recommended_min' => 10,  // sugerencia UI
+        'pricing.chapter_recommended_max' => 30,  // sugerencia UI
+        'pricing.work_min_price' => 50,
+        'pricing.work_max_price' => 1500,
+        'pricing.work_recommended_min' => 200,
+        'pricing.work_recommended_max' => 500,
 
         // "Esperar para desbloquear" gratis (alternativa a pagar con monedas).
         // Recomendado: 48 h (2 días) — suficiente para incentivar el plan/monedas

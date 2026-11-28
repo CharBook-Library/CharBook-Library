@@ -5,12 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { BookOpen, ArrowLeft, Mail, Lock, User, AtSign, Loader2, Eye, EyeOff, CheckCircle2 } from "lucide-react";
+import { BookOpen, ArrowLeft, Mail, Lock, User, AtSign, Loader2, Eye, EyeOff, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authApi } from "@/lib/api-auth";
 import { setClientToken } from "@/lib/auth";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -21,7 +19,8 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPwd, setShowPwd] = useState(false);
-  const [accepted, setAccepted] = useState(false);
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acknowledgePrivacy, setAcknowledgePrivacy] = useState(false);
 
   const reg = useMutation({
     mutationFn: () =>
@@ -31,6 +30,9 @@ export default function RegisterPage() {
         email: email.trim().toLowerCase(),
         password,
         password_confirmation: confirm,
+        accept_terms: acceptTerms,
+        acknowledge_privacy: acknowledgePrivacy,
+        consent_source: "web.register",
       }),
     onSuccess: async (res) => {
       if ("token" in res) {
@@ -47,9 +49,9 @@ export default function RegisterPage() {
         router.refresh();
       }
     },
-    onError: (err: any) => {
+    onError: (err: { response?: { data?: { message?: string; errors?: Record<string, string[]> } } }) => {
       const errors = err.response?.data?.errors;
-      const first = errors ? Object.values(errors)[0] as string[] : null;
+      const first = errors ? Object.values(errors)[0] : null;
       toast.error(first?.[0] ?? err.response?.data?.message ?? "No se pudo registrar.");
     },
   });
@@ -57,7 +59,7 @@ export default function RegisterPage() {
   const pwdStrength = passwordStrength(password);
   const canSubmit =
     name.length >= 2 && email.includes("@") && password.length >= 8 &&
-    password === confirm && accepted;
+    password === confirm && acceptTerms && acknowledgePrivacy;
 
   return (
     <div className="relative flex min-h-[calc(100dvh-4rem-5rem)] items-center justify-center overflow-hidden px-4 py-12 md:py-16">
@@ -92,11 +94,15 @@ export default function RegisterPage() {
         </div>
 
         <Button asChild size="lg" className="h-11 w-full bg-white text-black shadow-md hover:bg-zinc-100">
-          <a href={`${API_URL}/auth/google`}>
-            <GoogleIcon className="mr-2.5 h-5 w-5" />
+          <a href="/auth/google/start">
+            <GoogleIcon className="mr-2.5 h-5 w-5" aria-hidden />
             Continuar con Google
           </a>
         </Button>
+        <p className="text-center text-[11px] leading-relaxed text-muted-foreground">
+          Si entras con Google por primera vez, te pediremos aceptar los Términos y confirmar que leíste el Aviso de
+          Privacidad antes de usar tu cuenta.
+        </p>
 
         <div className="relative my-2">
           <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-border/60" /></div>
@@ -105,27 +111,32 @@ export default function RegisterPage() {
 
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); reg.mutate(); }}>
           <FieldIcon icon={User}>
-            <input type="text" required value={name} onChange={(e) => setName(e.target.value)}
+            <label htmlFor="register-name" className="sr-only">Tu nombre público</label>
+            <input id="register-name" type="text" required value={name} onChange={(e) => setName(e.target.value)}
               placeholder="Tu nombre público" className={inputCls} autoComplete="name" />
           </FieldIcon>
 
           <FieldIcon icon={AtSign}>
-            <input type="text" value={username}
+            <label htmlFor="register-username" className="sr-only">Nombre de usuario (opcional)</label>
+            <input id="register-username" type="text" value={username}
               onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
               placeholder="usuario (opcional)" className={inputCls} maxLength={30} autoComplete="username" />
           </FieldIcon>
 
           <FieldIcon icon={Mail}>
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
+            <label htmlFor="register-email" className="sr-only">Correo electrónico</label>
+            <input id="register-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
               placeholder="tucorreo@ejemplo.com" className={inputCls} autoComplete="email" />
           </FieldIcon>
 
           <FieldIcon icon={Lock}>
-            <input type={showPwd ? "text" : "password"} required value={password}
+            <label htmlFor="register-password" className="sr-only">Contraseña (mínimo 8 caracteres, con letras y números)</label>
+            <input id="register-password" type={showPwd ? "text" : "password"} required value={password}
               onChange={(e) => setPassword(e.target.value)} placeholder="Contraseña (mín. 8, letras y números)"
               className={inputCls} autoComplete="new-password" />
             <button type="button" onClick={() => setShowPwd(!showPwd)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+              aria-label={showPwd ? "Ocultar contraseña" : "Mostrar contraseña"} aria-pressed={showPwd}
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50">
               {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </FieldIcon>
@@ -141,23 +152,36 @@ export default function RegisterPage() {
           )}
 
           <FieldIcon icon={Lock}>
-            <input type={showPwd ? "text" : "password"} required value={confirm}
+            <label htmlFor="register-confirm" className="sr-only">Repite la contraseña</label>
+            <input id="register-confirm" type={showPwd ? "text" : "password"} required value={confirm}
               onChange={(e) => setConfirm(e.target.value)} placeholder="Repite la contraseña"
               className={inputCls} autoComplete="new-password" />
           </FieldIcon>
 
           {confirm && password !== confirm && (
-            <p className="text-[11px] text-destructive px-1">Las contraseñas no coinciden.</p>
+            <p role="alert" className="text-[11px] text-destructive px-1">Las contraseñas no coinciden.</p>
           )}
 
-          <label className="flex items-start gap-2 cursor-pointer text-xs text-muted-foreground">
-            <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)}
-              className="mt-0.5 h-3.5 w-3.5 rounded border-border" />
-            <span>
-              Acepto los <Link href="/terminos" className="underline hover:text-foreground">Términos</Link>{" "}
-              y la <Link href="/privacidad" className="underline hover:text-foreground">Política de Privacidad</Link>.
-            </span>
-          </label>
+          <fieldset className="space-y-2.5 rounded-lg border border-border/50 p-3">
+            <legend className="px-1 text-xs font-medium text-foreground">Antes de crear tu cuenta</legend>
+            <label className="flex cursor-pointer items-start gap-2 text-xs text-muted-foreground">
+              <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-primary" />
+              <span>
+                Acepto los{" "}
+                <Link href="/terminos" target="_blank" className="font-medium text-foreground underline">Términos y Condiciones</Link>.
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2 text-xs text-muted-foreground">
+              <input type="checkbox" checked={acknowledgePrivacy} onChange={(e) => setAcknowledgePrivacy(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-primary" />
+              <span>
+                Leí el{" "}
+                <Link href="/privacidad" target="_blank" className="font-medium text-foreground underline">Aviso de Privacidad</Link>{" "}
+                y sé cómo se usan mis datos.
+              </span>
+            </label>
+          </fieldset>
 
           <Button type="submit" size="lg" className="w-full" disabled={!canSubmit || reg.isPending}>
             {reg.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Crear cuenta"}
@@ -170,10 +194,10 @@ export default function RegisterPage() {
 
 const inputCls = "h-11 w-full rounded-md border border-border/60 bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/30";
 
-function FieldIcon({ icon: Icon, children }: { icon: any; children: React.ReactNode }) {
+function FieldIcon({ icon: Icon, children }: { icon: LucideIcon; children: React.ReactNode }) {
   return (
     <div className="relative">
-      <Icon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+      <Icon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden />
       {children}
     </div>
   );

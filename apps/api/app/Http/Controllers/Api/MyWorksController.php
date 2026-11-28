@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\Book;
 use App\Models\Notification;
 use App\Services\FileGuard;
+use App\Services\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -18,6 +20,8 @@ use Illuminate\Validation\Rule;
  */
 class MyWorksController extends Controller
 {
+    public function __construct(private readonly MediaStorage $mediaStorage) {}
+
     public const CONTENT_TYPES = [
         'novela', 'cuento', 'ensayo', 'poesia', 'no_ficcion', 'experimental',
     ];
@@ -121,6 +125,7 @@ class MyWorksController extends Controller
             'is_original' => ['required', 'accepted'],
             // El creador DEBE decidir si su obra es descargable (sí/no).
             'allow_download' => ['required', 'boolean'],
+            'allow_ai_summaries' => ['sometimes', 'boolean'],
             // cover_url puede ser http(s), data:image/...;base64,... o null
             'cover_url' => ['nullable', 'string', 'max:10000000', 'regex:/^(https?:\/\/|data:image\/)/'],
             'cover_path' => ['nullable', 'string', 'max:500'],
@@ -175,6 +180,7 @@ class MyWorksController extends Controller
             'cover_path' => $coverPath ?? ($data['cover_path'] ?? null),
             'access_type' => 'free',
             'allow_download' => $data['allow_download'],
+            'allow_ai_summaries' => $data['allow_ai_summaries'] ?? true,
             'file_type' => 'pdf',
             'comments_mode' => $data['comments_mode'] ?? 'on',
             'ratings_enabled' => $data['ratings_enabled'] ?? true,
@@ -190,7 +196,7 @@ class MyWorksController extends Controller
 
         // Vincular categorías si vinieron
         if (! empty($data['category_ids'])) {
-            $work->categories()->sync($data['category_ids']);
+            $work->syncCategoriesAndReindex($data['category_ids']);
         }
 
         // Trigger: si la obra se publica directamente, notificar a seguidores del creador
@@ -247,6 +253,7 @@ class MyWorksController extends Controller
             'tags.*' => ['string', 'max:30'],
             'copyright_holder' => ['sometimes', 'string', 'max:200'],
             'allow_download' => ['sometimes', 'boolean'],
+            'allow_ai_summaries' => ['sometimes', 'boolean'],
             'cover_url' => ['sometimes', 'nullable', 'string', 'max:10000000'],
             'submission_status' => ['sometimes', Rule::in(['draft', 'review', 'published'])],
         ]);
@@ -315,10 +322,11 @@ class MyWorksController extends Controller
             [$binary, $ext] = app(FileGuard::class)->validateImageDataUrl($raw, 'cover_url');
 
             $filename = 'covers/' . Str::random(40) . '.' . $ext;
-            Storage::disk('public')->put($filename, $binary);
+            $this->mediaStorage->put($filename, $binary, cover: true);
+            $url = $this->mediaStorage->coverUrl($filename);
+            abort_unless($url, 503, 'No se pudo publicar la portada en el almacenamiento de medios.');
 
-            // Devolvemos la URL pública (asset path) y el cover_path
-            return [Storage::disk('public')->url($filename), $filename];
+            return [$url, $filename];
         }
 
         return [null, null];
@@ -346,21 +354,26 @@ class MyWorksController extends Controller
         // Validación de seguridad real (MIME + magic bytes + blocklist + tamaño por plan).
         $ext = app(FileGuard::class)->validateWork($file, 'file', $user);
 
-        // Borrar archivo previo
-        if ($work->file_path) {
-            Storage::disk('public')->delete($work->file_path);
-        }
-
         // Nombre aleatorio + extensión canónica derivada del contenido validado.
         $filename = 'books/' . Str::random(40) . '.' . $ext;
-        $file->storeAs('', $filename, 'public');
+        $previousPath = $work->file_path;
+        $disk = $this->mediaStorage->storeUploaded($file, $filename);
 
-        $work->update([
-            'file_path' => $filename,
-            'file_url' => Storage::disk('public')->url($filename),
-            'file_type' => $ext === 'epub' ? 'epub' : ($ext === 'pdf' ? 'pdf' : 'both'),
-            'file_size' => $file->getSize(),
-        ]);
+        try {
+            $work->update([
+                'file_path' => $filename,
+                'file_url' => $disk === 'public' ? Storage::disk('public')->url($filename) : null,
+                'file_type' => $ext === 'epub' ? 'epub' : ($ext === 'pdf' ? 'pdf' : 'both'),
+                'file_size' => $file->getSize(),
+            ]);
+        } catch (\Throwable $e) {
+            $this->mediaStorage->deletePrivate($filename);
+            throw $e;
+        }
+
+        if ($previousPath && $previousPath !== $filename) {
+            $this->mediaStorage->deletePrivate($previousPath);
+        }
 
         return response()->json([
             'data' => $this->serializeWork($work->fresh()),
@@ -376,15 +389,17 @@ class MyWorksController extends Controller
             abort(403, 'Esta obra no es tuya.');
         }
 
-        if ($work->file_path) {
-            Storage::disk('public')->delete($work->file_path);
-        }
+        $previousPath = $work->file_path;
 
         $work->update([
             'file_path' => null,
             'file_url' => null,
             'file_size' => null,
         ]);
+
+        if ($previousPath) {
+            $this->mediaStorage->deletePrivate($previousPath);
+        }
 
         return response()->json(['message' => 'Archivo eliminado.']);
     }
@@ -406,11 +421,13 @@ class MyWorksController extends Controller
             'is_published' => (bool) $b->is_published,
             'work_format' => $b->work_format,
             'allow_download' => (bool) $b->allow_download,
-            'file_url' => $b->file_url,
+            'allow_ai_summaries' => $b->allow_ai_summaries !== false,
+            'file_url' => $this->creatorFileUrl($b),
             'file_type' => $b->file_type,
             'file_size' => $b->file_size ? (int) $b->file_size : null,
             'monetization' => $b->monetization ?? [],
             'in_unlimited_catalog' => (bool) $b->in_unlimited_catalog,
+            'work_coin_price' => (int) $b->work_coin_price,
             'views_count' => (int) $b->views_count,
             'unique_readers_count' => (int) $b->views_count,
             'total_readings_count' => (int) $b->total_readings_count,
@@ -420,5 +437,27 @@ class MyWorksController extends Controller
             'created_at' => $b->created_at?->toIso8601String(),
             'updated_at' => $b->updated_at?->toIso8601String(),
         ];
+    }
+
+    private function creatorFileUrl(Book $book): ?string
+    {
+        if (! $book->file_path) {
+            return $book->file_url;
+        }
+
+        $resolved = app(\App\Services\BookAccessPolicy::class)->resolveBookFile($book);
+        if (! $resolved['exists']) {
+            return null;
+        }
+
+        return URL::temporarySignedRoute(
+            'books.file-proxy.owner',
+            now()->addMinutes(5),
+            [
+                'book' => $book->slug,
+                'v' => $resolved['fingerprint'],
+                'viewer' => $book->creator_id,
+            ],
+        );
     }
 }

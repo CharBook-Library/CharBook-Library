@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { chaptersApi } from "@/lib/api-creator";
-import { monetizationApi } from "@/lib/api-monetization";
+import { monetizationApi, type CreatorPricingRules } from "@/lib/api-monetization";
 import { cn } from "@/lib/utils";
 import type { Chapter, WorkMonetization } from "@/lib/types";
 
@@ -18,12 +18,13 @@ const DEFAULT_PACKS = [3, 5, 10] as const;
 const PACK_LABELS: Record<number, string> = { 3: "Pack pequeño", 5: "Pack mediano", 10: "Pack grande" };
 // Tope duro de la economía (espejo de pricing.chapter_max_price del backend).
 const MAX_CHAPTER_PRICE = 50;
-const RECOMMENDED_PRICE = { min: 5, max: 15 };
+const RECOMMENDED_PRICE = { min: 10, max: 30 };
 
 interface ChapterMonetizationEditorProps {
   workId: number;
   initialMonetization?: WorkMonetization | null;
   initialInUnlimitedCatalog?: boolean;
+  pricingRules?: CreatorPricingRules;
   onSaved?: () => void;
 }
 
@@ -41,6 +42,7 @@ export function ChapterMonetizationEditor({
   workId,
   initialMonetization,
   initialInUnlimitedCatalog = false,
+  pricingRules,
   onSaved,
 }: ChapterMonetizationEditorProps) {
   const { data: chapters = [], isLoading } = useQuery({
@@ -79,10 +81,10 @@ export function ChapterMonetizationEditor({
     return (
       <div className="rounded-lg border border-dashed border-border/70 bg-card/60 p-6 text-center">
         <Coins className="mx-auto h-8 w-8 text-muted-foreground/50" />
-        <h3 className="mt-3 text-sm font-medium">Aun no hay capitulos para monetizar</h3>
+        <h3 className="mt-3 text-sm font-medium">Aún no hay capítulos para monetizar</h3>
         <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
-          Crea capitulos en la pestana Contenido. Despues podras definir precios,
-          packs y acceso anticipado desde aqui.
+          Crea capítulos en la pestaña Contenido. Después podrás definir precios,
+          packs y acceso anticipado desde aquí.
         </p>
       </div>
     );
@@ -95,6 +97,12 @@ export function ChapterMonetizationEditor({
       chapters={chapters}
       initialMonetization={initialMonetization}
       initialInUnlimitedCatalog={initialInUnlimitedCatalog}
+      maxPrice={pricingRules?.chapter_max_price ?? MAX_CHAPTER_PRICE}
+      recommended={{
+        min: pricingRules?.recommended_min ?? RECOMMENDED_PRICE.min,
+        max: pricingRules?.recommended_max ?? RECOMMENDED_PRICE.max,
+      }}
+      usdPerCoin={pricingRules?.usd_per_coin ?? 0.0099}
       onSaved={onSaved}
     />
   );
@@ -105,12 +113,18 @@ function ChapterMonetizationForm({
   chapters,
   initialMonetization,
   initialInUnlimitedCatalog,
+  maxPrice,
+  recommended,
+  usdPerCoin,
   onSaved,
 }: {
   workId: number;
   chapters: Chapter[];
   initialMonetization?: WorkMonetization | null;
   initialInUnlimitedCatalog: boolean;
+  maxPrice: number;
+  recommended: { min: number; max: number };
+  usdPerCoin: number;
   onSaved?: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -168,19 +182,19 @@ function ChapterMonetizationForm({
         pack_discount_pct,
         chapters: rows.map((row) => ({
           id: row.id,
-          coin_price: clampInt(row.coin_price, 0, MAX_CHAPTER_PRICE),
+          coin_price: clampInt(row.coin_price, 0, maxPrice),
           early_access_until: toIsoOrNull(row.early_access_until),
         })),
       });
     },
     onSuccess: () => {
-      toast.success("Monetizacion guardada");
+      toast.success("Precios guardados");
       queryClient.invalidateQueries({ queryKey: ["work", workId] });
       queryClient.invalidateQueries({ queryKey: ["chapters", workId] });
       onSaved?.();
     },
     onError: (error: ApiError) => {
-      toast.error(error.response?.data?.message ?? "No se pudo guardar la monetizacion");
+      toast.error(error.response?.data?.message ?? "No se pudieron guardar los precios");
     },
   });
 
@@ -192,12 +206,12 @@ function ChapterMonetizationForm({
             <div className="flex items-center gap-2">
               <Coins className="h-5 w-5 text-primary" />
               <h2 className="font-serif text-xl font-bold leading-tight">
-                Monetizacion por capitulo
+                Precio por capítulo
               </h2>
             </div>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              Define que se lee gratis, cuanto cuesta cada capitulo y que packs
-              puede comprar el lector desde el paywall.
+              Define qué se lee gratis, cuánto cuesta cada capítulo y qué packs
+              puede comprar el lector. Un capítulo con precio 0 es gratis.
             </p>
           </div>
           <Button onClick={() => save.mutate()} disabled={save.isPending}>
@@ -206,14 +220,14 @@ function ChapterMonetizationForm({
             ) : (
               <Save className="h-3.5 w-3.5" />
             )}
-            Guardar monetizacion
+            Guardar precios
           </Button>
         </div>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Metric label="Gratis por regla" value={stats.freeByRule} />
-          <Metric label="Capitulos de pago" value={stats.paidCount} />
-          <Metric label="Coins publicados" value={stats.paidCoinTotal} />
+          <Metric label="Capítulos de pago" value={stats.paidCount} />
+          <Metric label="CharCoins en total" value={stats.paidCoinTotal} />
           <Metric label="Acceso anticipado" value={stats.earlyCount} />
         </div>
       </div>
@@ -221,15 +235,15 @@ function ChapterMonetizationForm({
       <section className="rounded-lg border border-border/60 bg-card p-5">
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
           <div>
-            <h3 className="text-sm font-medium">Reglas del libro</h3>
+            <h3 className="text-sm font-medium">Reglas de la obra</h3>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              Estas reglas se aplican antes del precio individual de cada capitulo.
+              Estas reglas se aplican antes del precio de cada capítulo.
             </p>
           </div>
 
           <div className="space-y-3">
             <label className="block">
-              <span className="text-xs font-medium">Primeros capitulos gratis</span>
+              <span className="text-xs font-medium">Primeros capítulos gratis</span>
               <Input
                 type="number"
                 min={0}
@@ -258,8 +272,8 @@ function ChapterMonetizationForm({
                     : "Esta obra no participa en Premium Plus"}
                 </span>
                 <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-                  La seleccion del catalogo Unlimited la hace el equipo de CharBook.
-                  Las obras participantes ganan ademas por lectura real via Creator Fund.
+                  La selección del catálogo de Premium Plus la hace el equipo de CharBook.
+                  Las obras participantes ganan además por lectura real con el Creator Fund.
                 </span>
               </span>
             </div>
@@ -268,9 +282,9 @@ function ChapterMonetizationForm({
       </section>
 
       <section className="rounded-lg border border-border/60 bg-card p-5">
-        <h3 className="text-sm font-medium">Packs de desbloqueo</h3>
+        <h3 className="text-sm font-medium">Packs de capítulos</h3>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          El paywall ofrece paquetes de proximos capitulos bloqueados con descuento.
+          Al llegar a un capítulo bloqueado, el lector puede comprar varios capítulos juntos con descuento.
         </p>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -287,7 +301,7 @@ function ChapterMonetizationForm({
               <span className="flex items-center justify-between gap-3">
                 <span>
                   <span className="block text-sm font-medium">{PACK_LABELS[pack] ?? `Pack de ${pack}`}</span>
-                  <span className="block text-xs text-muted-foreground">{pack} capitulos</span>
+                  <span className="block text-xs text-muted-foreground">{pack} capítulos</span>
                 </span>
                 <input
                   type="checkbox"
@@ -326,18 +340,18 @@ function ChapterMonetizationForm({
       <section className="rounded-lg border border-border/60 bg-card p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h3 className="text-sm font-medium">Precios por capitulo</h3>
+            <h3 className="text-sm font-medium">Precio de cada capítulo</h3>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              Precio 0 significa gratis. El acceso anticipado no acepta reward coins.
-              Maximo {MAX_CHAPTER_PRICE} coins por capitulo.
+              Precio 0 = gratis. El acceso anticipado no acepta monedas gratis.
+              Máximo {maxPrice} CharCoins por capítulo.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => setAllPrices(0, setRows)}>
               Todo gratis
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setAllPrices(10, setRows)}>
-              Todo a 10 coins
+            <Button size="sm" variant="outline" onClick={() => setAllPrices(recommended.min, setRows)}>
+              Todo a {recommended.min} CharCoins
             </Button>
           </div>
         </div>
@@ -347,19 +361,20 @@ function ChapterMonetizationForm({
           <p>
             <Sparkles className="mr-1 inline h-3.5 w-3.5 text-primary" />
             <strong className="text-foreground">Precio recomendado:</strong>{" "}
-            {RECOMMENDED_PRICE.min}–{RECOMMENDED_PRICE.max} coins por capitulo.
+            {recommended.min}–{recommended.max} CharCoins por capítulo (≈ $
+            {(recommended.min * usdPerCoin).toFixed(2)}–${(recommended.max * usdPerCoin).toFixed(2)} USD).
           </p>
           <p>
-            <strong className="text-foreground">Capitulos gratis:</strong>{" "}
+            <strong className="text-foreground">Capítulos gratis:</strong>{" "}
             3–5 para novelas largas; 1–2 para historias cortas.
           </p>
           <p>
             <strong className="text-foreground">Novela larga (30+ caps):</strong>{" "}
-            precios bajos + packs activados convierten mejor.
+            precios bajos + packs activados venden mejor.
           </p>
           <p>
             <strong className="text-foreground">Acceso anticipado:</strong>{" "}
-            7 dias funciona bien para series con publicacion semanal.
+            7 días funciona bien para series con publicación semanal.
           </p>
         </div>
 
@@ -386,8 +401,8 @@ function ChapterMonetizationForm({
                   </div>
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     {index === 0
-                      ? "Buen lugar para enganchar sin friccion."
-                      : "Define precio y ventana si aplica."}
+                      ? "Buen lugar para enganchar sin fricción."
+                      : "Define el precio y, si quieres, el acceso anticipado."}
                   </p>
                 </div>
 
@@ -397,7 +412,7 @@ function ChapterMonetizationForm({
                     <Input
                       type="number"
                       min={0}
-                      max={MAX_CHAPTER_PRICE}
+                      max={maxPrice}
                       value={row.coin_price}
                       onChange={(event) => updateRow(row.id, "coin_price", event.target.value)}
                     />
@@ -432,20 +447,19 @@ function ChapterMonetizationForm({
           ) : (
             <Save className="h-3.5 w-3.5" />
           )}
-          Guardar monetizacion
+          Guardar precios
         </Button>
       </div>
     </div>
   );
 
   function updateRow(id: number, field: "coin_price" | "early_access_until", value: string) {
-    // (clamp real más abajo; tope de economía = MAX_CHAPTER_PRICE)
     setRows((current) =>
       current.map((row) =>
         row.id === id
           ? {
               ...row,
-              [field]: field === "coin_price" ? clampInt(value, 0, MAX_CHAPTER_PRICE) : value,
+              [field]: field === "coin_price" ? clampInt(value, 0, maxPrice) : value,
             }
           : row,
       ),

@@ -8,6 +8,9 @@ export interface RegisterInput {
   email: string;
   password: string;
   password_confirmation: string;
+  accept_terms: boolean;
+  acknowledge_privacy: boolean;
+  consent_source: "web.register";
 }
 
 export interface LoginInput {
@@ -48,6 +51,14 @@ export interface PasskeyRegistrationOptions {
   attestation?: AttestationConveyancePreference;
 }
 
+export interface EmailVerificationStatus {
+  is_email_verified: boolean;
+  code_active: boolean;
+  expires_in_seconds: number;
+  retry_after_seconds: number;
+  sends_remaining: number;
+}
+
 export const authApi = {
   // ===== Login / registro / logout =====
   register: (input: RegisterInput) =>
@@ -68,10 +79,16 @@ export const authApi = {
     apiClient.post<{ message: string }>("/auth/reset-password", input).then((r) => r.data),
 
   // ===== Verificación de email =====
+  emailVerificationStatus: () =>
+    apiClient.get<EmailVerificationStatus>("/auth/email/verification").then((r) => r.data),
   sendEmailVerification: () =>
-    apiClient.post<{ message: string }>("/auth/email/send-verification").then((r) => r.data),
+    apiClient
+      .post<EmailVerificationStatus & { message: string }>("/auth/email/send-verification")
+      .then((r) => r.data),
   verifyEmail: (code: string) =>
-    apiClient.post<{ message: string }>("/auth/email/verify", { code }).then((r) => r.data),
+    apiClient
+      .post<{ message: string; is_email_verified?: boolean }>("/auth/email/verify", { code })
+      .then((r) => r.data),
 
   // ===== 2FA durante login =====
   sendTwoFactorEmailCode: (challenge: string) =>

@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { JsonLd } from "@/components/seo/json-ld";
+import { absoluteUrl } from "@/lib/site";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -9,7 +11,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { api } from "@/lib/api";
+import { api, isApiNotFound } from "@/lib/api";
 import { DownloadWorkButton } from "@/components/book/download-work-button";
 import { FavoriteButton } from "@/components/social/favorite-button";
 import { ReadingStatusButton } from "@/components/social/reading-status-button";
@@ -21,6 +23,8 @@ import { BuyButtons } from "@/components/affiliate/buy-buttons";
 import { ReportButton } from "@/components/report/report-button";
 import { CreatorBadge } from "@/components/creator/creator-badge";
 import { BookViewTracker } from "@/components/book/book-view-tracker";
+import { BookCover } from "@/components/book/book-cover";
+import { WorkPurchaseCard } from "@/components/monetization/work-purchase-card";
 import type { BookDetail, Category, ChapterSummary, CreatorLevel } from "@/lib/types";
 
 interface PageProps {
@@ -31,20 +35,22 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   try {
     const { data: book } = await api.books.get(slug);
+    const description = book.description?.slice(0, 160) ?? `${book.title}. Léelo en CharBook Library.`;
     return {
       title: book.title,
-      description:
-        book.description?.slice(0, 160) ??
-        `${book.title}. Léelo en CharBook Library.`,
+      description,
+      alternates: { canonical: `/libro/${slug}` },
       openGraph: {
         title: book.title,
-        description: book.description?.slice(0, 200) ?? "",
+        description: book.description?.slice(0, 200) ?? description,
         images: book.cover ? [book.cover] : [],
         type: "book",
+        url: `/libro/${slug}`,
       },
     };
-  } catch {
-    return { title: "Libro no encontrado" };
+  } catch (error) {
+    if (isApiNotFound(error)) return { title: "Libro no encontrado" };
+    throw error;
   }
 }
 
@@ -78,27 +84,23 @@ export default async function BookDetailPage({ params }: PageProps) {
   let book: BookDetailPageData;
   try {
     book = (await api.books.get(slug)).data;
-  } catch {
-    notFound();
+  } catch (error) {
+    if (isApiNotFound(error)) notFound();
+    throw error;
   }
 
   let chapters: ChapterSummary[] = [];
-  let accessByNumber: Record<number, { access: boolean; reason: string; coin_price: number }> = {};
+  const accessByNumber: Record<number, { access: boolean; reason: string; coin_price: number }> = {};
   if (book.work_format === "serie" || book.work_format === "comic") {
-    try {
-      chapters = (await api.books.chapters(slug)).data;
-    } catch {
-      chapters = [];
-    }
     // Estado de paywall/lectura secuencial por capítulo (para marcar bloqueos).
     // Aplica a serie Y cómic por episodios (misma economía de CharCoins).
-    if (chapters.length > 0) {
-      try {
-        const acc = await api.books.access(slug);
-        for (const a of acc.data) accessByNumber[a.number] = a;
-      } catch {
-        accessByNumber = {};
-      }
+    const [chapterList, accessList] = await Promise.all([
+      api.books.chapters(slug).then((res) => res.data).catch(() => [] as ChapterSummary[]),
+      api.books.access(slug).then((res) => res.data).catch(() => null),
+    ]);
+    chapters = chapterList;
+    if (chapters.length > 0 && accessList) {
+      for (const a of accessList) accessByNumber[a.number] = a;
     }
   }
 
@@ -111,10 +113,26 @@ export default async function BookDetailPage({ params }: PageProps) {
         ? `/libro/${slug}/leer`
         : null;
 
+  const structuredData = {
+    "@context": "https://schema.org",
+    "@type": "Book",
+    name: book.title,
+    url: absoluteUrl(`/libro/${book.slug}`),
+    ...(book.description ? { description: book.description.slice(0, 500) } : {}),
+    ...(book.cover ? { image: book.cover } : {}),
+    ...(book.creator?.name || book.author?.name ? { author: { "@type": "Person", name: book.creator?.name ?? book.author?.name } } : {}),
+    ...(book.language ? { inLanguage: book.language } : {}),
+    ...(book.publication_year ? { datePublished: String(book.publication_year) } : {}),
+    ...(book.isbn_13 || book.isbn_10 ? { isbn: book.isbn_13 ?? book.isbn_10 } : {}),
+    ...(book.publisher ? { publisher: { "@type": "Organization", name: book.publisher } } : {}),
+    ...(book.categories?.length ? { genre: book.categories.map((category) => category.name) } : {}),
+  };
+
   // ═══════ CÓMIC: página de aterrizaje estilo WEBTOON ═══════
   if (book.work_format === "comic") {
     return (
       <div>
+        <JsonLd data={structuredData} />
         <BookViewTracker slug={book.slug} />
         <ComicSeriesView
           book={book}
@@ -137,6 +155,7 @@ export default async function BookDetailPage({ params }: PageProps) {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 md:px-6 md:py-10">
+      <JsonLd data={structuredData} />
       <BookViewTracker slug={book.slug} />
       {/* ───── Back link ───── */}
       <Link
@@ -151,20 +170,14 @@ export default async function BookDetailPage({ params }: PageProps) {
         {/* ── Columna izquierda: portada ── */}
         <div>
           <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg border border-border/60 shadow-lg">
-            {book.cover ? (
-              <Image
-                src={book.cover}
-                alt={book.title}
-                fill
-                sizes="260px"
-                className="object-cover"
-                priority
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center bg-muted text-muted-foreground/40">
-                <BookOpen className="h-12 w-12" />
-              </div>
-            )}
+            <BookCover
+              src={book.cover}
+              title={book.title}
+              author={book.author?.name}
+              sizes="260px"
+              className="object-cover"
+              priority
+            />
             {book.access_type === "premium" && (
               <div className="absolute top-2 right-2 rounded bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-950">
                 Premium
@@ -196,11 +209,15 @@ export default async function BookDetailPage({ params }: PageProps) {
                  book.age_rating === "mature" ? "18+" : "Explícito 18+"}
               </Badge>
             )}
-            {book.access_type === "free" && (
+            {book.is_paid ? (
+              <Badge variant="outline" className="border-primary/50 text-primary text-[10px]">
+                De pago
+              </Badge>
+            ) : book.access_type === "free" ? (
               <Badge variant="outline" className="border-emerald-500/40 text-emerald-500 text-[10px]">
                 Gratis
               </Badge>
-            )}
+            ) : null}
           </div>
 
           {/* Título */}
@@ -221,10 +238,11 @@ export default async function BookDetailPage({ params }: PageProps) {
                 className="inline-flex items-center gap-1.5 hover:text-primary"
               >
                 {book.creator.avatar && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
+                  <Image
                     src={book.creator.avatar}
                     alt=""
+                    width={20}
+                    height={20}
                     className="h-5 w-5 rounded-full border border-border/60"
                   />
                 )}
@@ -278,6 +296,12 @@ export default async function BookDetailPage({ params }: PageProps) {
             )}
           </div>
 
+          {book.work_format === "libro_completo" && (book.work_coin_price ?? 0) > 0 && (
+            <div className="mt-6">
+              <WorkPurchaseCard slug={book.slug} />
+            </div>
+          )}
+
           {/* ───── CTAs ───── */}
           <div className="mt-6 flex flex-wrap gap-2">
             {readHref ? (
@@ -296,9 +320,8 @@ export default async function BookDetailPage({ params }: PageProps) {
               </Button>
             ) : null}
 
-            {/* Descarga en un solo archivo — solo si el creador la habilitó. */}
-            {book.allow_download && (
-              <DownloadWorkButton slug={book.slug} title={book.title} />
+            {book.allow_download && (book.download_formats?.length ?? 0) > 0 && (
+              <DownloadWorkButton slug={book.slug} title={book.title} formats={book.download_formats} />
             )}
 
             <ReadingStatusButton

@@ -25,19 +25,22 @@ class BookViewService
                 $identity['visitor_hash'] = $visitorHash;
             }
 
-            $view = BookView::where($identity)->lockForUpdate()->first();
+            $view = BookView::firstOrCreate($identity, [
+                'user_id' => $user?->id,
+                'visitor_hash' => $visitorHash,
+                'first_viewed_at' => $now,
+                'last_viewed_at' => $now,
+                'sessions_count' => 1,
+            ]);
+            $wasCreated = $view->wasRecentlyCreated;
+
+            // firstOrCreate tolera la carrera del primer insert gracias al
+            // indice unico. El lock serializa las actualizaciones posteriores.
+            $view = BookView::whereKey($view->id)->lockForUpdate()->firstOrFail();
             $uniqueCounted = false;
             $sessionCounted = false;
 
-            if (! $view) {
-                BookView::create($identity + [
-                    'user_id' => $user?->id,
-                    'visitor_hash' => $visitorHash,
-                    'first_viewed_at' => $now,
-                    'last_viewed_at' => $now,
-                    'sessions_count' => 1,
-                ]);
-
+            if ($wasCreated) {
                 Book::whereKey($book->id)->update([
                     'views_count' => DB::raw('views_count + 1'),
                     'total_readings_count' => DB::raw('total_readings_count + 1'),

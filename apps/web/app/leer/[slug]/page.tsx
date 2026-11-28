@@ -1,10 +1,14 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Download, ExternalLink, AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, fileProxyUrl } from "@/lib/api";
 import { BookViewTracker } from "@/components/book/book-view-tracker";
+import { DownloadWorkButton } from "@/components/book/download-work-button";
 import EpubReader from "@/components/reader/epub-reader";
+import { ChapterPdf } from "@/components/reader/chapter-pdf";
+import { PremiumReader } from "@/components/reader/premium-reader";
+import { SignedUrlGate } from "@/components/reader/signed-url-gate";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -62,52 +66,79 @@ export default async function ReaderPage({ params }: PageProps) {
 
   const isPdf = book.file_type === "pdf";
   const isEpub = book.file_type === "epub" || book.file_type === "both";
-  const proxyUrl = fileProxyUrl(book.slug);
+  let proxyUrl = fileProxyUrl(book.slug);
+  let gate: { key: string; ttl: number } | null = null;
+
+  if (!book.file_link) {
+    let secureUrl: string | null = null;
+    let ttl = 0;
+    let status = 0;
+    try {
+      const signed = await api.books.secureFile(book.slug);
+      secureUrl = signed.url;
+      ttl = signed.expires_in;
+    } catch (e) {
+      const match = /API (\d{3})/.exec(e instanceof Error ? e.message : String(e));
+      status = match ? Number(match[1]) : 0;
+    }
+
+    if (!secureUrl) {
+      if (status === 401) {
+        redirect(`/login?next=${encodeURIComponent(`/leer/${book.slug}`)}`);
+      }
+      if (status === 404) {
+        notFound();
+      }
+      redirect(`/libro/${book.slug}`);
+    }
+
+    proxyUrl = `/api/file-proxy?u=${encodeURIComponent(secureUrl)}`;
+    gate = { key: `${book.slug}:${new URL(secureUrl).searchParams.get("expires") ?? "0"}`, ttl };
+  }
+
+  const guarded = (reader: React.ReactNode) =>
+    gate ? <SignedUrlGate urlKey={gate.key} ttlSeconds={gate.ttl}>{reader}</SignedUrlGate> : reader;
 
   if (isEpub) {
     return (
       <>
         <BookViewTracker slug={book.slug} />
-        <EpubReader
-          fileUrl={proxyUrl}
-          slug={book.slug}
-          title={book.title}
-          author={book.author?.name}
-        />
+        {guarded(
+          <EpubReader
+            fileUrl={proxyUrl}
+            slug={book.slug}
+            title={book.title}
+            author={book.author?.name}
+            allowAiSummaries={book.allow_ai_summaries !== false}
+          />,
+        )}
       </>
     );
   }
 
   if (isPdf) {
     return (
-      <div className="flex h-[100dvh] flex-col">
+      <PremiumReader
+        bookSlug={book.slug}
+        title={book.title}
+        subtitle={book.author?.name}
+        chapterLabel="Libro completo"
+        backHref={`/libro/${book.slug}`}
+        mediaMode
+      >
         <BookViewTracker slug={book.slug} />
-        <header className="flex items-center justify-between gap-3 border-b border-border/40 bg-background/95 px-4 py-3 backdrop-blur-xl md:px-6">
-          <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-            <Link href={`/libro/${book.slug}`}>
-              <ArrowLeft className="mr-1.5 h-4 w-4" />
-              <span className="hidden sm:inline">Volver al detalle</span>
-            </Link>
-          </Button>
-          <div className="min-w-0 flex-1 text-center">
-            <h1 className="truncate font-serif text-base font-bold md:text-lg">{book.title}</h1>
-            <p className="truncate text-xs text-muted-foreground">{book.author?.name}</p>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button asChild variant="ghost" size="icon" className="text-primary" title="Abrir en nueva pestaña">
-              <a href={proxyUrl} target="_blank" rel="noopener noreferrer">
-                <ExternalLink className="h-4 w-4" />
-              </a>
-            </Button>
-            <Button asChild variant="ghost" size="icon" className="text-primary" title="Descargar">
-              <a href={proxyUrl} download>
-                <Download className="h-4 w-4" />
-              </a>
-            </Button>
-          </div>
+        <header className="mx-auto mb-10 max-w-3xl px-4 text-center">
+          <p className="mb-3 text-[11px] uppercase tracking-[0.2em] opacity-60">Libro completo</p>
+          <h1 className="font-serif text-[2em] font-bold leading-tight tracking-tight">{book.title}</h1>
+          {book.author?.name && <p className="mt-3 text-sm opacity-70">{book.author.name}</p>}
+          {book.allow_download && (book.download_formats?.length ?? 0) > 0 && (
+            <div className="mt-5 flex justify-center">
+              <DownloadWorkButton slug={book.slug} formats={book.download_formats} compact />
+            </div>
+          )}
         </header>
-        <iframe src={proxyUrl} title={book.title} className="w-full flex-1 border-0 bg-gray-200" />
-      </div>
+        {guarded(<ChapterPdf fileUrl={proxyUrl} />)}
+      </PremiumReader>
     );
   }
 

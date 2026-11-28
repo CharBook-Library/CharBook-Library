@@ -31,11 +31,11 @@ class CreatorsDirectoryController extends Controller
         $featured = User::query()
             ->where('creator_tier', 'featured')
             ->where('is_public_profile', true)
-            ->withCount(['followers', 'booksAsCreator'])
+            ->withCount(['followers', 'booksAsCreator' => fn ($q) => $q->publiclyVisible()])
+            ->withCreatorLevelData() // evita el N+1 de creator_level al serializar
             ->orderByDesc('followers_count')
             ->limit(6)
-            ->get()
-            ->map(fn ($u) => $this->serializeCreator($u, $viewer));
+            ->get();
 
         // VERIFIED — creator_status approved + rol creator (excluyendo featured)
         $verified = User::query()
@@ -43,11 +43,11 @@ class CreatorsDirectoryController extends Controller
             ->whereHas('roles', fn ($q) => $q->where('name', 'creator'))
             ->where('creator_tier', '!=', 'featured')
             ->where('is_public_profile', true)
-            ->withCount(['followers', 'booksAsCreator'])
+            ->withCount(['followers', 'booksAsCreator' => fn ($q) => $q->publiclyVisible()])
+            ->withCreatorLevelData() // evita el N+1 de creator_level al serializar
             ->orderByDesc('followers_count')
             ->limit(12)
-            ->get()
-            ->map(fn ($u) => $this->serializeCreator($u, $viewer));
+            ->get();
 
         // OTHERS — basic: tiene libros publicados pero no es verified ni featured
         $basic = User::query()
@@ -57,37 +57,53 @@ class CreatorsDirectoryController extends Controller
                     ->orWhereDoesntHave('roles', fn ($q2) => $q2->where('name', 'creator'));
             })
             ->where('creator_tier', '!=', 'featured')
-            ->whereHas('booksAsCreator', fn ($q) => $q->where('is_published', true))
-            ->withCount(['followers', 'booksAsCreator'])
+            ->whereHas('booksAsCreator', fn ($q) => $q->publiclyVisible())
+            ->withCount(['followers', 'booksAsCreator' => fn ($q) => $q->publiclyVisible()])
+            ->withCreatorLevelData() // evita el N+1 de creator_level al serializar
             ->orderByDesc('books_as_creator_count')
             ->limit(20)
-            ->get()
-            ->map(fn ($u) => $this->serializeCreator($u, $viewer));
+            ->get();
+
+        // Una sola consulta de seguimiento para los TRES grupos (sin N+1).
+        User::markFollowedBy($featured->concat($verified)->concat($basic), $viewer);
 
         return response()->json([
-            'featured' => $featured->values(),
-            'verified' => $verified->values(),
-            'basic' => $basic->values(),
+            'featured' => $featured->map(fn ($u) => $this->serializeCreator($u, $viewer))->values(),
+            'verified' => $verified->map(fn ($u) => $this->serializeCreator($u, $viewer))->values(),
+            'basic' => $basic->map(fn ($u) => $this->serializeCreator($u, $viewer))->values(),
         ]);
     }
 
     /**
-     * GET /api/creators/books?category=fantasia
+     * GET /api/creators/books?category=fantasia&sort=trending
      * Libros publicados exclusivamente por creadores (no admin uploads),
      * con filtro opcional por slug de categoría.
+     *
+     * sort:
+     *   trending    → más vistos en los últimos 7 días (book_views)
+     *   new_creators→ obras de los creadores más recientes
+     *   top_rated   → mejor reseñados (con al menos una valoración primero)
+     *   most_saved  → más guardados en favoritos
+     *   (default)   → destacadas + recientes
      */
     public function books(Request $request): JsonResponse
     {
         $categorySlug = $request->query('category');
+        $sort = $request->query('sort');
         $page = (int) $request->query('page', 1);
 
         $query = Book::query()
-            ->where('is_published', true)
+            ->publiclyVisible() // publicado + no oculto + no soft-deleted
             ->whereNotNull('creator_id') // solo obras subidas por creadores
             ->with([
                 'author:id,name,slug',
-                'creator:id,name,username,avatar,creator_status,creator_tier',
-                'creator.roles:id,name',
+                // Precarga roles + published_books_as_creator_exists en el creador
+                // para que creator_level no consulte por fila. Incluye creator_level
+                // (override), creator_tier (featured) y creator_status (verified): las
+                // tres columnas que necesita el accesor para dar el valor EXACTO.
+                'creator' => fn ($q) => $q
+                    ->select('id', 'name', 'username', 'avatar', 'creator_status', 'creator_tier', 'creator_level')
+                    ->withCreatorLevelData(),
             ]);
 
         if ($categorySlug) {
@@ -97,9 +113,31 @@ class CreatorsDirectoryController extends Controller
             );
         }
 
+        match ($sort) {
+            'trending' => $query
+                ->withCount(['views as weekly_views_count' => fn ($q) => $q
+                    ->where('last_viewed_at', '>=', now()->subDays(7))])
+                ->orderByDesc('weekly_views_count')
+                ->orderByDesc('views_count')
+                ->orderByDesc('created_at'),
+            'new_creators' => $query
+                ->orderByDesc(
+                    User::select('created_at')->whereColumn('users.id', 'books.creator_id')
+                )
+                ->orderByDesc('created_at'),
+            'top_rated' => $query
+                ->orderByRaw('(rating_count > 0) DESC')
+                ->orderByDesc('rating_average')
+                ->orderByDesc('rating_count'),
+            'most_saved' => $query
+                ->orderByDesc('favorites_count')
+                ->orderByDesc('created_at'),
+            default => $query
+                ->orderByDesc('is_featured')
+                ->orderByDesc('created_at'),
+        };
+
         $books = $query
-            ->orderByDesc('is_featured')
-            ->orderByDesc('created_at')
             ->paginate(24, page: $page)
             ->withQueryString();
 
@@ -113,6 +151,8 @@ class CreatorsDirectoryController extends Controller
                 'language' => $b->language,
                 'rating_average' => (float) $b->rating_average,
                 'rating_count' => (int) $b->rating_count,
+                'favorites_count' => (int) $b->favorites_count,
+                'weekly_views' => (int) ($b->weekly_views_count ?? 0),
                 'is_featured' => (bool) $b->is_featured,
                 'creator' => $b->creator ? [
                     'id' => $b->creator->id,
@@ -138,8 +178,8 @@ class CreatorsDirectoryController extends Controller
     public function categories(): JsonResponse
     {
         $categories = Category::query()
-            ->whereHas('books', fn ($q) => $q->where('is_published', true)->whereNotNull('creator_id'))
-            ->withCount(['books' => fn ($q) => $q->where('is_published', true)->whereNotNull('creator_id')])
+            ->whereHas('books', fn ($q) => $q->publiclyVisible()->whereNotNull('creator_id'))
+            ->withCount(['books' => fn ($q) => $q->publiclyVisible()->whereNotNull('creator_id')])
             ->orderByDesc('books_count')
             ->limit(20)
             ->get(['id', 'name', 'slug']);
@@ -160,7 +200,12 @@ class CreatorsDirectoryController extends Controller
                 'followers' => (int) ($u->followers_count ?? 0),
                 'books' => (int) ($u->books_as_creator_count ?? 0),
             ],
-            'is_following' => $viewer?->isFollowing($u) ?? false,
+            // Marca precalculada por User::markFollowedBy (una consulta para todo
+            // el directorio, propiedad transitoria no persistible); fallback
+            // dormido si no se marcó.
+            'is_following' => is_bool($marked = $u->viewerIsFollowing)
+                ? $marked
+                : ($viewer !== null && $viewer->isFollowing($u)),
             'is_me' => $viewer?->id === $u->id,
         ];
     }

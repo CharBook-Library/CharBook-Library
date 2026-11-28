@@ -1,5 +1,9 @@
 <?php
 
+$allowLegacySharedR2Credentials = env('APP_ENV', 'production') !== 'production';
+$legacyR2AccessKey = $allowLegacySharedR2Credentials ? env('R2_ACCESS_KEY_ID') : null;
+$legacyR2SecretKey = $allowLegacySharedR2Credentials ? env('R2_SECRET_ACCESS_KEY') : null;
+
 return [
 
     /*
@@ -68,8 +72,10 @@ return [
         */
         'r2_books' => [
             'driver' => 's3',
-            'key' => env('R2_ACCESS_KEY_ID'),
-            'secret' => env('R2_SECRET_ACCESS_KEY'),
+            // Credenciales limitadas al bucket privado de libros. El fallback
+            // compartido solo existe fuera de producción.
+            'key' => env('R2_BOOKS_ACCESS_KEY_ID') ?: $legacyR2AccessKey,
+            'secret' => env('R2_BOOKS_SECRET_ACCESS_KEY') ?: $legacyR2SecretKey,
             'region' => 'auto',
             'bucket' => env('R2_BOOKS_BUCKET'),
             'endpoint' => env('R2_ENDPOINT'),
@@ -86,14 +92,30 @@ return [
         */
         'r2_covers' => [
             'driver' => 's3',
-            'key' => env('R2_ACCESS_KEY_ID'),
-            'secret' => env('R2_SECRET_ACCESS_KEY'),
+            // Credenciales distintas, limitadas al bucket público de portadas.
+            'key' => env('R2_COVERS_ACCESS_KEY_ID') ?: $legacyR2AccessKey,
+            'secret' => env('R2_COVERS_SECRET_ACCESS_KEY') ?: $legacyR2SecretKey,
             'region' => 'auto',
             'bucket' => env('R2_COVERS_BUCKET'),
             'endpoint' => env('R2_ENDPOINT'),
-            'url' => env('R2_COVERS_PUBLIC_URL'), // pub-xxx.r2.dev o subdominio custom
+            'url' => env('R2_COVERS_PUBLIC_URL'), // dominio HTTPS propio para producción
             'use_path_style_endpoint' => true,
             'visibility' => 'public',
+            'throw' => true,
+            'report' => false,
+        ],
+
+        // Bucket privado separado de los archivos de produccion. Nunca debe
+        // compartir credenciales o acceso publico con portadas/libros.
+        'backup' => [
+            'driver' => 's3',
+            'key' => env('BACKUP_S3_KEY'),
+            'secret' => env('BACKUP_S3_SECRET'),
+            'region' => env('BACKUP_S3_REGION', 'auto'),
+            'bucket' => env('BACKUP_S3_BUCKET'),
+            'endpoint' => env('BACKUP_S3_ENDPOINT'),
+            'use_path_style_endpoint' => env('BACKUP_S3_PATH_STYLE', true),
+            'visibility' => 'private',
             'throw' => true,
             'report' => false,
         ],

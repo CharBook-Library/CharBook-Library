@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\Book;
 use App\Models\ComicPage;
 use App\Models\User;
+use App\Services\Reading\ComicPageUrl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Config;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -89,11 +91,37 @@ class ComicChaptersTest extends TestCase
             'file' => $this->zipUpload(['Cap 01/a.png' => $this->png(), 'Cap 01/b.png' => $this->png()]),
         ], ['Accept' => 'application/json'])->assertCreated();
 
+        ComicPage::where('book_id', $book->id)->orderBy('position')->firstOrFail()
+            ->update(['image_url' => 'https://old.example.test/storage/pages/legacy.png']);
+
         // Lectura pública del capítulo 1 → debe traer las páginas (webtoon).
         $read = $this->getJson("/api/books/{$book->slug}/chapters/1");
         $read->assertOk();
         $this->assertCount(2, $read->json('data.pages'));
-        $this->assertNotNull($read->json('data.pages.0.image_url'));
+        $imageUrl = $read->json('data.pages.0.image_url');
+        $this->assertStringContainsString('/api/pages/'.$read->json('data.pages.0.id').'/file-proxy', $imageUrl);
+        $this->assertStringNotContainsString('/storage/', $imageUrl);
+        $this->assertStringNotContainsString('old.example.test', $imageUrl);
+    }
+
+    public function test_legacy_internal_comic_urls_are_not_returned_to_clients(): void
+    {
+        Config::set('filesystems.disks.r2_covers.url', 'https://media.charbooklibrary.com');
+        $urls = [
+            'https://old-tunnel.example.test/storage/pages/old.png',
+            'https://account-id.r2.cloudflarestorage.com/charbook-books/pages/private.png?X-Amz-Signature=old',
+            'https://media.charbooklibrary.com/pages/legacy.png',
+            '/storage/pages/relative.png',
+        ];
+        $resolver = app(ComicPageUrl::class);
+
+        foreach ($urls as $url) {
+            $page = new ComicPage(['image_url' => $url]);
+            $this->assertNull($resolver->forViewer($page, null), $url);
+        }
+
+        $external = new ComicPage(['image_url' => 'https://upload.wikimedia.org/commons/page.png']);
+        $this->assertSame($external->image_url, $resolver->forViewer($external, null));
     }
 
     public function test_cannot_import_comic_chapters_into_others_work(): void

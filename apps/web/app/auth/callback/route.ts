@@ -9,69 +9,74 @@ import { safeLocalReturnPath } from "@/lib/server/oauth-policy";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-interface OAuthTokenResponse {
-  token: string;
-}
-
-interface OAuthTwoFactorResponse {
-  two_factor_required: true;
-  challenge: string;
-  methods: string[];
-}
-
-function clearOAuthCookies(response: NextResponse): void {
+function redirectAfterOAuth(destination: URL): NextResponse {
+  const response = NextResponse.redirect(destination);
   response.cookies.delete(OAUTH_STATE_COOKIE);
   response.cookies.delete(OAUTH_RETURN_COOKIE);
-}
-
-function failed(origin: string, error = "oauth_failed"): NextResponse {
-  const response = NextResponse.redirect(`${origin}/login?error=${encodeURIComponent(error)}`);
-  clearOAuthCookies(response);
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("Referrer-Policy", "no-referrer");
   return response;
 }
 
+function failed(origin: string): NextResponse {
+  return redirectAfterOAuth(new URL("/login?error=oauth_failed", origin));
+}
+
 export async function GET(request: NextRequest) {
-  const { searchParams, origin } = new URL(request.url);
-  const code = searchParams.get("code");
+  const { searchParams, origin } = request.nextUrl;
+  const [code, ...extraCodes] = searchParams.getAll("code");
   const clientState = request.cookies.get(OAUTH_STATE_COOKIE)?.value;
-  const returnPath = request.cookies.get(OAUTH_RETURN_COOKIE)?.value ?? "/";
+  const returnPath = safeLocalReturnPath(request.cookies.get(OAUTH_RETURN_COOKIE)?.value);
 
-  if (!code || !clientState) return failed(origin);
+  if (
+    searchParams.has("token") || searchParams.has("error") ||
+    extraCodes.length > 0 || code?.length !== 64 || /[^A-Za-z0-9]/.test(code) ||
+    clientState?.length !== 43 || /[^A-Za-z0-9_-]/.test(clientState)
+  ) {
+    return failed(origin);
+  }
 
-  let result: OAuthTokenResponse | OAuthTwoFactorResponse;
+  let result: unknown;
   try {
-    const exchange = await fetch(`${API_URL}/api/auth/oauth/exchange`, {
+    const exchange = await fetch(API_URL.replace(/\/+$/, "") + "/api/auth/oauth/exchange", {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify({ code, client_state: clientState }),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
 
     if (!exchange.ok) return failed(origin);
-    result = (await exchange.json()) as OAuthTokenResponse | OAuthTwoFactorResponse;
+    result = await exchange.json();
   } catch {
     return failed(origin);
   }
 
+  if (result === null || typeof result !== "object") return failed(origin);
+
   if ("two_factor_required" in result) {
+    if (
+      result.two_factor_required !== true ||
+      !("challenge" in result) || typeof result.challenge !== "string" || !result.challenge ||
+      !("methods" in result) || !Array.isArray(result.methods) ||
+      !result.methods.every((method: unknown) => typeof method === "string")
+    ) {
+      return failed(origin);
+    }
+
     const destination = new URL("/login", origin);
     destination.searchParams.set("oauth_challenge", result.challenge);
     destination.searchParams.set("oauth_methods", result.methods.join(","));
     destination.searchParams.set("next", returnPath);
-    const response = NextResponse.redirect(destination);
-    clearOAuthCookies(response);
-    response.headers.set("Cache-Control", "no-store");
-    response.headers.set("Referrer-Policy", "no-referrer");
-    return response;
+    return redirectAfterOAuth(destination);
   }
 
-  if (!result.token) return failed(origin);
+  if (!("token" in result) || typeof result.token !== "string" || !result.token.trim()) {
+    return failed(origin);
+  }
 
-  const destination = safeLocalReturnPath(returnPath);
-  const response = NextResponse.redirect(new URL(destination, origin));
+  const response = redirectAfterOAuth(new URL(returnPath, origin));
   response.cookies.set({
     name: TOKEN_COOKIE,
     value: result.token,
@@ -82,9 +87,5 @@ export async function GET(request: NextRequest) {
     secure: process.env.NODE_ENV === "production" || request.nextUrl.protocol === "https:",
     priority: "high",
   });
-  clearOAuthCookies(response);
-  response.headers.set("Cache-Control", "no-store");
-  response.headers.set("Referrer-Policy", "no-referrer");
-
   return response;
 }

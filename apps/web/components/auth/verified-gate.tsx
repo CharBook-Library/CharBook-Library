@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { MailCheck, Loader2, ShieldAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authApi } from "@/lib/api-auth";
+import { apiStatus, type ApiError } from "@/lib/api-errors";
 import { useAuth } from "@/hooks/use-auth";
 
 interface Props {
@@ -24,20 +25,48 @@ export function VerifiedGate({ onAllow, children, reason }: Props) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
+  const [codeRequested, setCodeRequested] = useState(false);
 
   const sendCode = useMutation({
     mutationFn: () => authApi.sendEmailVerification(),
-    onSuccess: () => toast.success("Código enviado a tu correo. Revisa tu bandeja."),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["auth", "email-verification"] });
+      if (data.is_email_verified) {
+        queryClient.invalidateQueries({ queryKey: ["auth", "user"] });
+        setOpen(false);
+        onAllow();
+        return;
+      }
+      setCodeRequested(true);
+      toast.success("Código enviado a tu correo. Revisa tu bandeja.");
+    },
+    onError: (e: unknown) => {
+      const data = (e as ApiError).response?.data;
+      const throttled = apiStatus(e) === 429;
+      const fromService = throttled && typeof data?.retry_after_seconds === "number";
+      if (fromService) setCodeRequested(true);
+      toast.error(
+        fromService && data?.message
+          ? data.message
+          : throttled
+            ? "Demasiados intentos. Espera un momento antes de reintentar."
+            : data?.errors?.email?.[0] ?? data?.message ?? "No pudimos enviar el código. Inténtalo de nuevo."
+      );
+    },
   });
   const verify = useMutation({
     mutationFn: () => authApi.verifyEmail(code),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["auth", "user"] });
+      queryClient.invalidateQueries({ queryKey: ["auth"] });
       toast.success("Correo verificado.");
       setOpen(false);
       onAllow();
     },
-    onError: (e: any) => toast.error(e.response?.data?.errors?.code?.[0] ?? "Código incorrecto."),
+    onError: (e: unknown) => toast.error(
+      apiStatus(e) === 429
+        ? "Demasiados intentos. Espera un momento antes de reintentar."
+        : (e as ApiError).response?.data?.errors?.code?.[0] ?? "Código incorrecto."
+    ),
   });
 
   const handleClick = (e: React.MouseEvent) => {
@@ -105,7 +134,7 @@ export function VerifiedGate({ onAllow, children, reason }: Props) {
             </p>
 
             <div className="mt-5 space-y-3">
-              {!sendCode.isSuccess ? (
+              {!codeRequested ? (
                 <Button onClick={() => sendCode.mutate()} disabled={sendCode.isPending} className="w-full">
                   {sendCode.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <MailCheck className="h-4 w-4 mr-2" />}
                   Enviarme código de verificación
@@ -126,7 +155,7 @@ export function VerifiedGate({ onAllow, children, reason }: Props) {
                     {verify.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                     Verificar y continuar
                   </Button>
-                  <button onClick={() => sendCode.mutate()} className="text-xs text-muted-foreground hover:text-foreground block mx-auto">
+                  <button onClick={() => sendCode.mutate()} disabled={sendCode.isPending} className="text-xs text-muted-foreground hover:text-foreground block mx-auto disabled:opacity-50">
                     Volver a enviar código
                   </button>
                 </>

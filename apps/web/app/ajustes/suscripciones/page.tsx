@@ -5,18 +5,19 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
-  BadgeCheck,
   Calendar,
   Check,
   CreditCard,
   Crown,
   ExternalLink,
   FileText,
+  Gift,
   Loader2,
   Sparkles,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SubscribeConfirm } from "@/components/monetization/subscribe-confirm";
 import { monetizationApi } from "@/lib/api-monetization";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -28,7 +29,15 @@ import { useAuth } from "@/hooks/use-auth";
 
 type PlanTier = "free" | "premium" | "premium_plus";
 type SubRow = { plan?: string; status?: string; current_period_end?: string | null; cancel_at_period_end?: boolean };
-type SubInfo = { tier?: string; subscriptions?: SubRow[]; prices?: { premium_usd?: number | string; premium_plus_usd?: number | string } };
+type GiftInfo = { plan?: string; starts_at?: string | null; ends_at?: string | null };
+type SubInfo = {
+  tier?: string;
+  plan?: string;
+  paid_plan?: string;
+  gift?: GiftInfo | null;
+  subscriptions?: SubRow[];
+  prices?: { premium_usd?: number | string; premium_plus_usd?: number | string };
+};
 type ApiError = { response?: { data?: { message?: string } } };
 
 const PLAN_META: Record<PlanTier, { label: string; icon: typeof Crown; benefits: string[] }> = {
@@ -40,14 +49,27 @@ const PLAN_META: Record<PlanTier, { label: string; icon: typeof Crown; benefits:
   premium: {
     label: "Premium",
     icon: Crown,
-    benefits: ["Sin anuncios", "Temas y tipografías exclusivos", "Lectura offline compatible", "Premium Picks", "Descuento en desbloqueos", "Soporte prioritario"],
+    benefits: ["Todos los capítulos y obras de pago", "Temas y tipografías exclusivos", "No incluye el acceso anticipado"],
   },
   premium_plus: {
     label: "Premium Plus",
     icon: Sparkles,
-    benefits: ["Todo Premium", "Acceso anticipado a capítulos", "Catálogo Unlimited participante", "Recompensas mensuales exclusivas", "Mayor apoyo a creadores (Creator Fund)"],
+    benefits: ["Todo Premium y el acceso anticipado", "Descargas en PDF y EPUB", "CharCoins Reward de regalo cada mes", "Perfil avanzado e insignia Plus"],
   },
 };
+
+const PLAN_RANK: Record<PlanTier, number> = { free: 0, premium: 1, premium_plus: 2 };
+
+function isPlanTier(value: unknown): value is PlanTier {
+  return value === "free" || value === "premium" || value === "premium_plus";
+}
+
+function longDate(value?: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" });
+}
 
 function statusInfo(sub?: SubRow): { label: string; tone: string } {
   if (!sub) return { label: "Sin suscripción de pago", tone: "text-muted-foreground" };
@@ -65,6 +87,7 @@ export default function SuscripcionesPage() {
   const { user } = useAuth();
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [confirmPlan, setConfirmPlan] = useState<"premium" | "premium_plus" | null>(null);
 
   const { data, isLoading, refetch } = useQuery<SubInfo>({
     queryKey: ["membership"],
@@ -72,16 +95,28 @@ export default function SuscripcionesPage() {
     retry: false,
   });
 
-  const tier: PlanTier =
+  const cachedTier: PlanTier =
     data?.tier === "premium" || data?.tier === "premium_plus"
       ? data.tier
       : user?.subscription_tier === "premium" || user?.subscription_tier === "premium_plus"
         ? user.subscription_tier
         : "free";
+  const paidPlan = data?.paid_plan;
+  const paidTier: PlanTier = isPlanTier(paidPlan) ? paidPlan : cachedTier;
+  const realPlan = data?.plan;
+  const tier: PlanTier = isPlanTier(realPlan) ? realPlan : paidTier;
+  const giftPlanValue = data?.gift?.plan;
+  const giftPlan: PlanTier | null =
+    giftPlanValue === "premium" || giftPlanValue === "premium_plus" ? giftPlanValue : null;
+  const giftEnds = longDate(data?.gift?.ends_at);
+  const giftGivesPlan = giftPlan !== null && PLAN_RANK[giftPlan] > PLAN_RANK[paidTier];
 
   const activeSub = data?.subscriptions?.find((s) => s.status === "active" || s.status === "trialing");
   const hasBilling = Boolean(activeSub);
-  const status = statusInfo(activeSub);
+  const status =
+    giftGivesPlan && !hasBilling
+      ? { label: "Regalo de CharBook", tone: "text-emerald-500" }
+      : statusInfo(activeSub);
   const meta = PLAN_META[tier];
   const PlanIcon = meta.icon;
   const renewal = activeSub?.current_period_end
@@ -100,16 +135,9 @@ export default function SuscripcionesPage() {
     }
   };
 
-  const upgrade = async (plan: "premium" | "premium_plus") => {
-    setBusy(plan);
+  const upgrade = (plan: "premium" | "premium_plus") => {
     setMsg(null);
-    try {
-      const { url } = await monetizationApi.checkout({ plan });
-      window.location.assign(url);
-    } catch (error: unknown) {
-      setMsg((error as ApiError)?.response?.data?.message ?? "No se pudo abrir el checkout.");
-      setBusy(null);
-    }
+    setConfirmPlan(plan);
   };
 
   if (isLoading) {
@@ -137,9 +165,9 @@ export default function SuscripcionesPage() {
               <p className={`text-sm ${status.tone}`}>{status.label}</p>
             </div>
           </div>
-          {tier !== "free" && !hasBilling && (
+          {giftGivesPlan && giftEnds && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-              <BadgeCheck className="h-3.5 w-3.5" /> Otorgada por CharBook
+              <Gift className="h-3.5 w-3.5" /> Regalo hasta el {giftEnds}
             </span>
           )}
         </div>
@@ -149,6 +177,16 @@ export default function SuscripcionesPage() {
             <Calendar className="h-4 w-4 text-primary" />
             {activeSub?.cancel_at_period_end ? "Acceso hasta el" : "Próximo cobro:"}{" "}
             <strong className="text-foreground">{renewal}</strong>
+          </p>
+        )}
+
+        {giftPlan && giftGivesPlan && giftEnds && (
+          <p className="mt-4 flex items-start gap-2 text-sm text-muted-foreground">
+            <Gift className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <span>
+              Tienes {PLAN_META[giftPlan].label} de regalo hasta el{" "}
+              <strong className="text-foreground">{giftEnds}</strong>. No se renueva ni genera cobros.
+            </span>
           </p>
         )}
 
@@ -162,17 +200,17 @@ export default function SuscripcionesPage() {
 
         {/* CTAs — sensibles van al Portal de Stripe */}
         <div className="mt-6 flex flex-wrap gap-3">
-          {tier === "free" && (
+          {paidTier === "free" && (
             <>
               <Button onClick={() => upgrade("premium")} disabled={busy !== null}>
-                <Crown className="mr-2 h-4 w-4" /> Mejorar a Premium
+                <Crown className="mr-2 h-4 w-4" /> {giftGivesPlan ? "Suscribirme a Premium" : "Mejorar a Premium"}
               </Button>
               <Button className="plus-cta font-semibold" onClick={() => upgrade("premium_plus")} disabled={busy !== null}>
-                <Sparkles className="mr-2 h-4 w-4" /> Mejorar a Premium Plus
+                <Sparkles className="mr-2 h-4 w-4" /> {giftGivesPlan ? "Suscribirme a Premium Plus" : "Mejorar a Premium Plus"}
               </Button>
             </>
           )}
-          {tier === "premium" && (
+          {paidTier === "premium" && (
             <Button className="plus-cta font-semibold" onClick={() => upgrade("premium_plus")} disabled={busy !== null}>
               <Sparkles className="mr-2 h-4 w-4" /> Mejorar a Premium Plus <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
@@ -224,6 +262,7 @@ export default function SuscripcionesPage() {
       <Button variant="ghost" size="sm" onClick={() => refetch()} disabled={busy !== null}>
         Actualizar estado
       </Button>
+      <SubscribeConfirm key={confirmPlan ?? "none"} plan={confirmPlan} onClose={() => setConfirmPlan(null)} />
     </div>
   );
 }

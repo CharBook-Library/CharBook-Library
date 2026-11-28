@@ -33,12 +33,9 @@ class BookLookupController extends Controller
                 ? $this->metadata->lookupByIsbn($isbn)
                 : $this->metadata->lookupByTitle($title, $author);
         } catch (\Throwable $e) {
-            Log::error('BookLookup exception: ' . $e->getMessage(), [
-                'trace' => $e->getTraceAsString(),
-            ]);
+            Log::error('BookLookup failed.', ['exception' => $e::class]);
             return response()->json([
                 'message' => 'Error interno al consultar metadata.',
-                'detail' => app()->isLocal() ? $e->getMessage() : null,
             ], 500);
         }
 

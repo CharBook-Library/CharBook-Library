@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { PdfReader } from "@/components/reader/pdf-reader";
 import { ReaderExtras } from "@/components/reader/reader-extras";
+import { ReaderAttribution } from "@/components/reader/reader-attribution";
 
 /**
  * Lector de cómic en PDF leído como WEBTOON: página normal que hace scroll con la
@@ -71,6 +72,8 @@ export function ComicPdfViewer({
           )}
         </div>
       )}
+
+      <ReaderAttribution className="mb-10" />
 
       {/* Recomendaciones + episodios + comentarios (estilo WEBTOON) */}
       <ReaderExtras bookSlug={slug} chapterId={chapterId} />

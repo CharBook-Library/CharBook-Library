@@ -17,9 +17,12 @@ import {
   Upload,
   Megaphone,
   CircleDollarSign,
+  IdCard,
   Activity,
   ListOrdered,
   ScrollText,
+  FileSignature,
+  Copyright,
   BellRing,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -59,6 +62,7 @@ const navGroups: Array<{
       { label: "Usuarios", href: "/admin/usuarios", icon: UserIcon },
       { label: "Solicitudes Creador", href: "/admin/solicitudes-creador", icon: UserCheck },
       { label: "Reportes", href: "/admin/reportes", icon: Flag },
+      { label: "Derechos de autor", href: "/admin/derechos-de-autor", icon: Copyright },
     ],
   },
   {
@@ -71,6 +75,7 @@ const navGroups: Array<{
     label: "Finanzas",
     items: [
       { label: "Monetización", href: "/admin/monetizacion", icon: CircleDollarSign },
+      { label: "Verificación de identidad", href: "/admin/verificaciones", icon: IdCard, superAdminOnly: true },
     ],
   },
   {
@@ -81,6 +86,7 @@ const navGroups: Array<{
       { label: "Alertas", href: "/admin/alertas", icon: BellRing, superAdminOnly: true },
       { label: "Colas y jobs", href: "/admin/colas", icon: ListOrdered, superAdminOnly: true },
       { label: "Auditoría", href: "/admin/auditoria", icon: ScrollText, superAdminOnly: true },
+      { label: "Consentimientos", href: "/admin/consentimientos", icon: FileSignature, superAdminOnly: true },
     ],
   },
 ];

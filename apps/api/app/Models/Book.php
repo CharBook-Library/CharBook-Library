@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Covers\CoverMirror;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -10,7 +11,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Scout\Searchable;
 
@@ -27,12 +27,29 @@ class Book extends Model
     }
 
     /**
-     * Solo libros publicados van al índice.
-     * Cast explícito a bool por si is_published llega como null o int.
+     * Solo libros PÚBLICAMENTE VISIBLES van al índice: publicados, NO ocultos y NO
+     * eliminados lógicamente (misma política que scopePubliclyVisible /
+     * assertPubliclyReadable). Se comprueba ! trashed() de forma EXPLÍCITA en vez
+     * de confiar en que Scout o el global scope lo excluyan indirectamente.
+     * Cast explícito por si los flags llegan como null o int.
      */
     public function shouldBeSearchable(): bool
     {
-        return (bool) $this->is_published;
+        return $this->isPubliclyReadable();
+    }
+
+    /**
+     * Política pública canónica para una instancia YA resuelta, gemela de
+     * `scopePubliclyVisible()` (que es su versión en consulta).
+     *
+     * Vive aquí y no en cada controlador a propósito: la condición estaba
+     * duplicada como método privado en BookController y ReadingController, y
+     * AUSENTE en los endpoints satélite (reseñas, comentarios, afiliados), que
+     * por eso servían contenido de libros ocultos.
+     */
+    public function isPubliclyReadable(): bool
+    {
+        return (bool) $this->is_published && ! $this->is_hidden && ! $this->trashed();
     }
 
     /**
@@ -83,6 +100,7 @@ class Book extends Model
         'file_size',
         'access_type',
         'allow_download',
+        'allow_ai_summaries',
         'price',
         'isbn_10',
         'isbn_13',
@@ -138,6 +156,8 @@ class Book extends Model
         'is_published' => 'boolean',
         'is_featured' => 'boolean',
         'allow_download' => 'boolean',
+        'download_consent_at' => 'datetime',
+        'allow_ai_summaries' => 'boolean',
         'publication_year' => 'integer',
         'pages' => 'integer',
         'file_size' => 'integer',
@@ -159,6 +179,7 @@ class Book extends Model
         'seo_keywords' => 'array',
         'monetization' => 'array',
         'in_unlimited_catalog' => 'boolean',
+        'work_coin_price' => 'integer',
     ];
 
     protected static function booted(): void
@@ -168,10 +189,17 @@ class Book extends Model
                 $base = Str::slug($book->title);
                 $slug = $base;
                 $i = 1;
-                while (static::where('slug', $slug)->exists()) {
+                while (static::withTrashed()->where('slug', $slug)->exists()) {
                     $slug = $base.'-'.$i++;
                 }
                 $book->slug = $slug;
+            }
+        });
+
+        static::saving(function (Book $book) {
+            if ($book->isDirty('allow_download')) {
+                $book->download_consent_at = $book->allow_download ? now() : null;
+                $book->download_consent_by = $book->allow_download ? auth()->id() : null;
             }
         });
     }
@@ -192,6 +220,36 @@ class Book extends Model
     public function categories(): BelongsToMany
     {
         return $this->belongsToMany(Category::class, 'book_category');
+    }
+
+    /**
+     * Sincroniza las categorías y REINDEXA el libro con ellas ya cargadas.
+     *
+     * Existe porque `categories()->sync()` no dispara eventos de modelo, así que
+     * Scout nunca vuelve a indexar: el documento se queda con las categorías que
+     * hubiera en el momento de guardar —vacías si el libro se acababa de crear—.
+     * El síntoma es que `?search=x&category=y` devuelve vacío mientras
+     * `?category=y` (rama SQL) sí encuentra el mismo libro.
+     *
+     * Trampa a evitar: tras `create()` la relación queda CACHEADA VACÍA en la
+     * instancia, de modo que `loadMissing()` no la refresca y se volvería a
+     * indexar un array vacío. Por eso aquí se usa `load()`, que fuerza la
+     * recarga desde la base.
+     *
+     * @param  list<int>  $categoryIds
+     */
+    public function syncCategoriesAndReindex(array $categoryIds): void
+    {
+        $this->categories()->sync($categoryIds);
+        $this->load('categories');
+
+        // Guarda obligatoria: `searchable()` a ciegas indexaría también un libro
+        // oculto, despublicado o en cuarentena.
+        if ($this->shouldBeSearchable()) {
+            $this->searchable();
+        } else {
+            $this->unsearchable();
+        }
     }
 
     public function favorites(): HasMany
@@ -258,6 +316,31 @@ class Book extends Model
         return $q->where('is_published', true);
     }
 
+    /**
+     * Visibilidad PÚBLICA canónica (idéntica a assertPubliclyReadable): publicado,
+     * NO oculto y NO soft-deleted. El deleted_at IS NULL se declara EXPLÍCITO (no se
+     * confía solo en el global scope) porque la hidratación de Scout usa
+     * withTrashed() y removería ese scope. is_hidden es boolean NOT NULL default
+     * false, así que where('is_hidden', false) es exacto.
+     */
+    public function scopePubliclyVisible(Builder $q): Builder
+    {
+        return $q->where('is_published', true)
+            ->where('is_hidden', false)
+            ->whereNull($this->getQualifiedDeletedAtColumn());
+    }
+
+    /**
+     * Versión de INSTANCIA de scopePubliclyVisible() (misma política canónica):
+     * publicado, no oculto y no soft-deleted. La usan los controladores de archivo/
+     * paywall/URL firmada sobre el modelo ya resuelto por route-model-binding
+     * (el scope es de consulta y no aplica a una instancia cargada).
+     */
+    public function isPubliclyVisible(): bool
+    {
+        return (bool) $this->is_published && ! $this->is_hidden && ! $this->trashed();
+    }
+
     public function scopeFree(Builder $q): Builder
     {
         return $q->where('access_type', 'free');
@@ -266,6 +349,19 @@ class Book extends Model
     public function scopePremium(Builder $q): Builder
     {
         return $q->where('access_type', 'premium');
+    }
+
+    public function scopePaidContent(Builder $q): Builder
+    {
+        return $q->where(function (Builder $paid) {
+            $paid->where(fn (Builder $work) => $work->where('work_format', 'libro_completo')->where('work_coin_price', '>', 0))
+                ->orWhereHas('chapters', fn (Builder $chapter) => $chapter->where('is_published', true)->where('coin_price', '>', 0));
+        });
+    }
+
+    public function isPaidWork(): bool
+    {
+        return $this->work_format === 'libro_completo' && (int) $this->work_coin_price > 0;
     }
 
     public function scopeFeatured(Builder $q): Builder
@@ -310,11 +406,21 @@ class Book extends Model
      */
     public function getCoverAttribute(): ?string
     {
+        $path = (string) $this->cover_path;
+
+        if ($this->cover_url && $path !== '') {
+            if (CoverMirror::isMirrorOf($path, $this->cover_url)) {
+                return app(\App\Services\MediaStorage::class)->coverUrl($path);
+            }
+            if (str_ends_with((string) parse_url($this->cover_url, PHP_URL_PATH), '/storage/'.ltrim($path, '/'))) {
+                return app(\App\Services\MediaStorage::class)->coverUrl($path);
+            }
+        }
         if ($this->cover_url) {
             return $this->cover_url;
         }
-        if ($this->cover_path && config('filesystems.disks.r2_covers')) {
-            return Storage::disk('r2_covers')->url($this->cover_path);
+        if ($path !== '') {
+            return app(\App\Services\MediaStorage::class)->coverUrl($path);
         }
 
         return null;
@@ -325,14 +431,14 @@ class Book extends Model
      */
     public function getFileLinkAttribute(): ?string
     {
+        // Internal files require a policy-checked API proxy. This accessor has no
+        // viewer context and must never mint a bearer URL directly to private R2.
+        if ($this->file_path) {
+            return null;
+        }
+
         if ($this->file_url) {
             return $this->file_url;
-        }
-        if ($this->file_path && config('filesystems.disks.r2_books')) {
-            return Storage::disk('r2_books')->temporaryUrl(
-                $this->file_path,
-                now()->addMinutes(30)
-            );
         }
 
         return null;

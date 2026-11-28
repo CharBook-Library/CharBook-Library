@@ -1,0 +1,175 @@
+{
+  "title": "Términos y Condiciones",
+  "summary": "Ahora guardamos la versión exacta que aceptas. Explicamos cómo funcionan las CharCoins, los planes con cobro automático y su cancelación, los reembolsos, la publicación y el pago a creadores, y cómo reportar infracciones de derechos de autor.",
+  "requires_acceptance": true,
+  "intro": "Estos términos son el contrato entre tú y CharBook Library para usar la web y la app. Los aceptas al marcar la casilla de aceptación, y guardamos la fecha y la versión exacta que aceptaste. Léelos con calma; si algo no queda claro, escríbenos antes de aceptar.",
+  "sections": [
+    {
+      "id": "quienes-somos",
+      "title": "Quiénes somos y cómo contactarnos",
+      "blocks": [
+        { "type": "p", "text": "CharBook Library («CharBook», «nosotros») es un servicio en línea operado desde México por **{{owner_name}}**, con domicilio en {{owner_address}}." },
+        { "type": "p", "text": "Para dudas, quejas o aclaraciones: correo [{{owner_email}}](mailto:{{owner_email}}) y teléfono {{owner_phone}}." }
+      ]
+    },
+    {
+      "id": "cuenta",
+      "title": "Tu cuenta y la edad mínima",
+      "blocks": [
+        { "type": "p", "text": "Para crear una cuenta debes tener al menos 13 años. Si eres menor de 18, necesitas el permiso de tu madre, padre o tutor, que es responsable de las compras que hagas. Algunas obras están clasificadas solo para mayores de 18 años." },
+        { "type": "p", "text": "Da información veraz, cuida tu contraseña y activa la verificación en dos pasos si quieres más protección. Eres responsable de lo que se haga desde tu cuenta; si notas un acceso que no reconoces, cambia tu contraseña y avísanos." },
+        { "type": "p", "text": "Tu cuenta es personal: no la vendas, prestes ni compartas." }
+      ]
+    },
+    {
+      "id": "servicio",
+      "title": "Qué ofrece CharBook",
+      "blocks": [
+        { "type": "ul", "items": [
+          "Lectura gratuita de obras del catálogo, incluidos clásicos de dominio público.",
+          "Capítulos y obras de pago que publican los creadores, con el precio en CharCoins que ellos fijan.",
+          "CharCoins y los planes Premium y Premium Plus.",
+          "Biblioteca personal, reseñas, comentarios, antologías y comunidad.",
+          "Herramientas para que los creadores publiquen y cobren por sus obras."
+        ] },
+        { "type": "p", "text": "Algunas funciones dependen de servicios externos, como los pagos o los resúmenes con inteligencia artificial, y pueden no estar disponibles en todo momento. Cuando una función todavía no existe la marcamos como «próximamente» y no la cobramos como incluida." }
+      ]
+    },
+    {
+      "id": "charcoins",
+      "title": "CharCoins",
+      "blocks": [
+        { "type": "p", "text": "Las CharCoins son una moneda virtual que solo sirve dentro de CharBook para desbloquear capítulos y obras. No son dinero, no generan intereses y no se pueden cambiar por dinero ni pasar a otra cuenta." },
+        { "type": "ul", "items": [
+          "**CharCoins Premium:** las que compras con dinero.",
+          "**CharCoins Reward:** las que recibes gratis, por ejemplo por la recompensa diaria, por terminar libros o como regalo de un plan. Solo pagan una parte de cada desbloqueo, la que indica tu billetera, y tienen límites diarios y semanales para evitar abusos."
+        ] },
+        { "type": "p", "text": "Antes de cada desbloqueo te mostramos el precio exacto y cuántas CharCoins de cada tipo se usarán. Si el precio cambia antes de que confirmes, te avisamos y no se cobra." }
+      ]
+    },
+    {
+      "id": "compras",
+      "title": "Compras de CharCoins",
+      "blocks": [
+        { "type": "p", "text": "Cada paquete muestra su precio final en dólares estadounidenses antes de pagar. El pago lo procesa Stripe; CharBook no ve ni guarda los datos completos de tu tarjeta. Tu banco puede convertir el cargo a tu moneda y cobrar sus propias comisiones." },
+        { "type": "p", "text": "Las CharCoins se acreditan cuando Stripe confirma el pago, normalmente en segundos." }
+      ]
+    },
+    {
+      "id": "suscripciones",
+      "title": "Planes Premium y Premium Plus",
+      "blocks": [
+        { "type": "p", "text": "Los planes se cobran por mes, en dólares, y **se renuevan automáticamente** cada mes en la misma fecha hasta que los canceles. Antes de pagar te mostramos el precio y debes aceptar expresamente el cobro automático." },
+        { "type": "ul", "items": [
+          "**Premium:** todos los capítulos y obras de pago, excepto los de acceso anticipado, y temas y tipografías de lectura exclusivos.",
+          "**Premium Plus:** todo lo de Premium, el acceso anticipado, descargas en PDF y EPUB de las obras que lo permiten, perfil avanzado, insignia y el regalo mensual de CharCoins Reward que indica la página de planes."
+        ] },
+        { "type": "p", "text": "Te enviamos un correo al menos 5 días naturales antes de cada renovación con el monto y la fecha del cargo." },
+        { "type": "p", "text": "Puedes cancelar cuando quieras, de inmediato y sin penalización, desde **Ajustes → Suscripciones**. Conservas los beneficios hasta el final del mes ya pagado y no se vuelve a cobrar. Si un pago falla, el plan se suspende hasta que se resuelva." },
+        { "type": "p", "text": "Si pasas de Premium a Premium Plus, Stripe cobra la diferencia proporcional del mes en curso." }
+      ]
+    },
+    {
+      "id": "reembolsos",
+      "title": "Reembolsos",
+      "blocks": [
+        { "type": "p", "text": "Las CharCoins y los capítulos u obras desbloqueados son contenido digital que recibes al momento. Por eso, salvo lo que disponga la ley, no reembolsamos CharCoins ya gastadas ni meses de suscripción ya iniciados." },
+        { "type": "p", "text": "Sí revisamos y, cuando proceda, devolvemos tu dinero si hubo un cobro duplicado, un cargo que no autorizaste, un error nuestro que te impidió recibir lo que pagaste o cualquier otro caso en que la ley te dé ese derecho." },
+        { "type": "p", "text": "Para pedirlo escríbenos a [{{owner_email}}](mailto:{{owner_email}}) desde el correo de tu cuenta, con la fecha y el monto del cargo. Te respondemos en un máximo de 10 días hábiles." },
+        { "type": "p", "text": "Si Stripe devuelve un pago o tu banco acepta un contracargo, retiramos las CharCoins de esa compra o, si era el pago de un mes de Premium Plus, su regalo de CharCoins Reward. Si ya las usaste, tu saldo puede quedar en negativo hasta que lo repongas." }
+      ]
+    },
+    {
+      "id": "desbloqueos",
+      "title": "Desbloqueos, esperas y descargas",
+      "blocks": [
+        { "type": "p", "text": "Lo que desbloqueas queda ligado a tu cuenta mientras la obra siga publicada en CharBook. Si una obra se retira por decisión de su autor o por una orden legal, podrías perder el acceso; escríbenos y revisaremos tu caso conforme a la ley." },
+        { "type": "p", "text": "Algunas obras permiten «esperar para desbloquear»: el capítulo se abre gratis cuando termina el tiempo indicado." },
+        { "type": "p", "text": "Las descargas de Premium Plus son copias personales con tu nombre de usuario, la fecha y un código. No puedes compartirlas, venderlas ni publicarlas. Si cancelas el plan ya no podrás descargar copias nuevas." }
+      ]
+    },
+    {
+      "id": "creadores",
+      "title": "Publicar como creador",
+      "blocks": [
+        { "type": "p", "text": "Al publicar una obra declaras que eres su autor o titular de los derechos, o que tienes permiso por escrito para publicarla, incluidas traducciones, ilustraciones y portadas. Si indicas que una obra es de dominio público, debes haberlo comprobado conforme a la ley mexicana." },
+        { "type": "p", "text": "La obra sigue siendo tuya. Mientras esté publicada nos das una licencia no exclusiva, gratuita y mundial para alojarla, mostrarla, adaptarla al formato de lectura, crear vistas previas y promocionarla dentro de CharBook, en la web y en la app. Si activas las descargas, también para generar copias personales para Premium Plus." },
+        { "type": "p", "text": "Si permites los resúmenes en tu obra y un suscriptor pide uno, enviamos el texto necesario a un proveedor de inteligencia artificial de pago que no lo usa para entrenar sus modelos. Puedes desactivarlos cuando quieras." },
+        { "type": "p", "text": "Debes clasificar tu obra por edad con honestidad. No se permite contenido ilegal, que sexualice a menores, que infrinja derechos de terceros, que incite al odio o a la violencia, ni archivos dañinos. Podemos retirar contenido que incumpla estas reglas." }
+      ]
+    },
+    {
+      "id": "ganancias",
+      "title": "Ganancias y retiros de creadores",
+      "blocks": [
+        { "type": "p", "text": "Cuando los lectores gastan CharCoins Premium en tus obras recibes **CharGemas**. Te corresponde el porcentaje de tu nivel que ves en Studio, calculado sobre lo que CharBook recibe después de impuestos y comisiones de pago. Las CharCoins Reward no generan CharGemas." },
+        { "type": "p", "text": "Cada mes, una parte de lo que pagan los suscriptores se reparte entre los autores de las obras de pago que leyeron con su plan." },
+        { "type": "p", "text": "Las ganancias quedan retenidas el periodo que indica Studio para cubrir posibles reembolsos o contracargos, que se descuentan si ocurren. Para retirar debes ser mayor de edad, verificar tu identidad con nuestro proveedor (Didit o Shufti), conectar una cuenta de Stripe y alcanzar el mínimo de retiro. Por ahora solo podemos pagar a cuentas de Stripe de México, en pesos, con el tipo de cambio que se muestra antes de retirar." },
+        { "type": "p", "text": "Eres responsable de tus impuestos. CharBook puede retener o informar a las autoridades lo que la ley mexicana exija a las plataformas digitales." }
+      ]
+    },
+    {
+      "id": "comunidad",
+      "title": "Comentarios, reseñas y conducta",
+      "blocks": [
+        { "type": "p", "text": "Eres responsable de lo que publicas. No se permite acosar, discriminar, suplantar a otras personas, hacer spam, manipular reseñas o estadísticas, publicar datos personales de terceros, copiar contenido de forma masiva ni intentar saltarse los pagos." },
+        { "type": "p", "text": "Puedes reportar contenido desde la plataforma. Nuestro equipo revisa los reportes y puede ocultar contenido, advertir, suspender o cerrar cuentas." },
+        { "type": "p", "text": "Algunas obras muestran enlaces para comprarlas en otras tiendas. Son enlaces de afiliado: si compras, CharBook puede recibir una comisión sin costo extra para ti. Siempre los marcamos como tales." }
+      ]
+    },
+    {
+      "id": "derechos-de-autor",
+      "title": "Derechos de autor: aviso y retirada",
+      "blocks": [
+        { "type": "p", "text": "Si crees que una obra, imagen o comentario infringe tus derechos de autor, envíanos un aviso con el [formulario de derechos de autor](/derechos-de-autor). No pedimos certificados de registro. El aviso debe incluir lo que pide la ley, como la dirección exacta del contenido, tus datos de contacto y una declaración bajo protesta de decir verdad." },
+        { "type": "p", "text": "Si el aviso cumple los requisitos, retiramos o bloqueamos el contenido con rapidez y avisamos a quien lo publicó, que puede enviar un contra-aviso si cree que hubo un error. Si en 15 días hábiles quien envió el aviso no demuestra haber iniciado un procedimiento legal, podemos restablecer el contenido." },
+        { "type": "p", "text": "Cerramos las cuentas que infrinjan derechos de autor de forma reiterada. Enviar un aviso o contra-aviso con información falsa puede tener sanciones legales." }
+      ]
+    },
+    {
+      "id": "propiedad",
+      "title": "Propiedad intelectual de CharBook",
+      "blocks": [
+        { "type": "p", "text": "La marca, el diseño, el código y los elementos gráficos de CharBook pertenecen a CharBook Library o a sus licenciantes. Estos términos no te dan derechos sobre ellos más allá del uso normal del servicio." }
+      ]
+    },
+    {
+      "id": "inteligencia-artificial",
+      "title": "Funciones con inteligencia artificial",
+      "blocks": [
+        { "type": "p", "text": "Los resúmenes generados con inteligencia artificial pueden tener errores u omisiones y no sustituyen la lectura de la obra. La narración con voz de inteligencia artificial todavía no está disponible." }
+      ]
+    },
+    {
+      "id": "responsabilidad",
+      "title": "Disponibilidad y responsabilidad",
+      "blocks": [
+        { "type": "p", "text": "Trabajamos para que CharBook funcione bien y de forma segura, pero puede haber interrupciones por mantenimiento, fallas o causas ajenas a nosotros. Lo que publican los creadores y usuarios es responsabilidad de quien lo publica." },
+        { "type": "p", "text": "Nada en estos términos limita los derechos que te da la Ley Federal de Protección al Consumidor ni otros derechos a los que no se puede renunciar. En lo demás, y en la medida que permita la ley, nuestra responsabilidad se limita a lo que nos pagaste en los 12 meses anteriores al hecho que la origine." }
+      ]
+    },
+    {
+      "id": "cierre",
+      "title": "Suspensión y cierre de cuenta",
+      "blocks": [
+        { "type": "p", "text": "Puedes eliminar tu cuenta desde Ajustes. Si tiene compras, ganancias o movimientos de CharCoins, escríbenos y la cerramos contigo para resolver antes saldos, retiros y obligaciones fiscales." },
+        { "type": "p", "text": "Podemos suspender o cerrar cuentas que incumplan estos términos de forma grave o reiterada, o cuando la ley lo exija. Las CharCoins no se cambian por dinero al cerrar una cuenta, salvo que la ley disponga otra cosa." }
+      ]
+    },
+    {
+      "id": "cambios",
+      "title": "Cambios a estos términos",
+      "blocks": [
+        { "type": "p", "text": "Publicamos cada versión con su fecha y su huella digital, y conservamos las anteriores en [versiones anteriores](/terminos/versiones). Si un cambio afecta tus derechos u obligaciones, te pediremos aceptarlo expresamente antes de seguir usando las funciones de pago o de publicación. Si no estás de acuerdo, puedes cancelar tu plan y cerrar tu cuenta." }
+      ]
+    },
+    {
+      "id": "ley-aplicable",
+      "title": "Ley aplicable y quejas",
+      "blocks": [
+        { "type": "p", "text": "Estos términos se rigen por las leyes federales de México. Escríbenos primero para intentar resolver cualquier problema. Si eres consumidor, también puedes presentar una queja ante la Procuraduría Federal del Consumidor (Profeco), incluso en línea con Concilianet." },
+        { "type": "p", "text": "Cualquier controversia se resolverá ante los tribunales competentes conforme a la ley, sin perder los derechos que tengas como consumidor." }
+      ]
+    }
+  ]
+}

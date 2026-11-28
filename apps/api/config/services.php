@@ -39,6 +39,7 @@ return [
         'client_id' => env('GOOGLE_CLIENT_ID'),
         'client_secret' => env('GOOGLE_CLIENT_SECRET'),
         'redirect' => env('GOOGLE_REDIRECT_URI'),
+        'callback_url' => env('GOOGLE_CALLBACK_URL'),
         'mobile_redirect' => env('GOOGLE_MOBILE_REDIRECT_URI', 'charbookreact://auth/callback'),
     ],
 
@@ -55,6 +56,41 @@ return [
         'secret' => env('STRIPE_SECRET'),
         'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
         'publishable' => env('STRIPE_PUBLISHABLE_KEY'),
+        'live_transactions_enabled' => (bool) env('STRIPE_LIVE_TRANSACTIONS_ENABLED', false),
+    ],
+
+    'identity' => [
+        'order' => array_values(array_filter(array_map('trim', explode(',', (string) env('IDENTITY_PROVIDERS', 'didit,shufti'))))),
+    ],
+
+    'didit' => [
+        'api_key' => env('DIDIT_API_KEY'),
+        'webhook_secret' => env('DIDIT_WEBHOOK_SECRET'),
+        'workflow_id' => env('DIDIT_WORKFLOW_ID'),
+        'monthly_cap' => (int) env('DIDIT_MONTHLY_CAP', 30),
+    ],
+
+    'shufti' => [
+        'client_id' => env('SHUFTI_CLIENT_ID'),
+        'secret_key' => env('SHUFTI_SECRET_KEY'),
+        'monthly_cap' => (int) env('SHUFTI_MONTHLY_CAP', 10),
+    ],
+
+    /*
+    | Anuncios recompensados (SSV). El callback servidor-a-servidor viene firmado
+    | por el proveedor; su firma se verifica con App\Contracts\AdSsvVerifier ANTES
+    | de acreditar monedas. Sin un proveedor real enlazado (ssv_provider='null' →
+    | NullAdSsvVerifier) el flujo es FAIL-CLOSED: en producción no se acredita nada.
+    | Para conectar AdMob: implementar AdMobSsvVerifier (ECDSA con las claves de
+    | https://www.gstatic.com/admob/reward/verifier-keys.json) y poner ADS_SSV_PROVIDER=admob.
+    */
+    'ads' => [
+        'ssv_provider' => env('ADS_SSV_PROVIDER', 'null'),
+    ],
+
+    'ssr' => [
+        'key' => env('API_SSR_KEY'),
+        'global_per_minute' => (int) env('API_SSR_GLOBAL_PER_MINUTE', 3000),
     ],
 
 ];

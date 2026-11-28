@@ -10,12 +10,14 @@ import {
   Loader2, AlertTriangle, Hash, Gauge, Mic2, Focus, Highlighter,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ReaderSummaryButton } from "@/components/reader/ai-summary";
 
 interface EpubReaderProps {
   fileUrl: string;
   slug: string;
   title: string;
   author?: string | null;
+  allowAiSummaries?: boolean;
 }
 
 type Theme = "light" | "sepia" | "dark" | "midnight";
@@ -83,10 +85,11 @@ function savePrefs(p: typeof DEFAULT_PREFS) {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch {}
 }
 
-export default function EpubReader({ fileUrl, slug, title, author }: EpubReaderProps) {
+export default function EpubReader({ fileUrl, slug, title, author, allowAiSummaries = true }: EpubReaderProps) {
   const viewerRef = useRef<HTMLDivElement>(null);
   const bookRef = useRef<any>(null);
   const renditionRef = useRef<any>(null);
+  const spineIndexRef = useRef<number | null>(null);
 
   // ===== Estado lectura =====
   const [ready, setReady] = useState(false);
@@ -221,6 +224,7 @@ export default function EpubReader({ fileUrl, slug, title, author }: EpubReaderP
         rendition.on("relocated", (loc: any) => {
           const cfi = loc.start.cfi;
           currentCfi.current = cfi;
+          if (typeof loc.start.index === "number") spineIndexRef.current = loc.start.index;
           localStorage.setItem(`charbook:reader-cfi:${slug}`, cfi);
           const pct = Math.round((loc.start.percentage ?? 0) * 100);
           setProgress(pct);
@@ -1038,7 +1042,7 @@ export default function EpubReader({ fileUrl, slug, title, author }: EpubReaderP
           recarga completa de la página. Es la ÚNICA forma garantizada de
           detener el speechSynthesis del navegador (que es global a la
           pestaña y no respeta el unmount de React de forma confiable). */}
-      <div data-no-tap className={cn("absolute left-4 top-4 z-40 transition-opacity duration-300", fadeCls)}>
+      <div data-no-tap className={cn("absolute left-4 top-4 z-40 flex items-center gap-2 transition-opacity duration-300", fadeCls)}>
         <button
           onClick={() => {
             // Guarda posición ANTES de cualquier cosa
@@ -1062,6 +1066,12 @@ export default function EpubReader({ fileUrl, slug, title, author }: EpubReaderP
           style={{ background: theme.chrome, color: theme.text, border: `1px solid ${theme.border}` }}>
           <ChevronLeft className="h-5 w-5" />
         </button>
+        <ReaderSummaryButton
+          target={{ kind: "epub", slug, getIndex: () => spineIndexRef.current }}
+          allowed={allowAiSummaries}
+          className="h-10 rounded-full px-3 text-sm backdrop-blur-md hover:scale-105 transition-transform sm:px-4"
+          style={{ background: theme.chrome, color: theme.text, border: `1px solid ${theme.border}` }}
+        />
       </div>
 
       {/* ═══════ TOP-RIGHT: BOTONES PRINCIPALES ═══════ */}

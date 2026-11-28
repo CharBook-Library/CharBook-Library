@@ -23,6 +23,11 @@ class AffiliateLinkController extends Controller
      */
     public function indexForBook(Book $book): JsonResponse
     {
+        // Un libro no público (despublicado, oculto por moderación o en
+        // cuarentena) no puede servir su contenido satélite, y debe ser
+        // INDISTINGUIBLE de uno inexistente: 404, nunca 403 ni 200 vacío.
+        abort_if(! $book->isPubliclyReadable(), 404);
+
         $links = $book->affiliateLinks; // ya ordenado y filtrado por is_active
         return AffiliateLinkResource::collection($links)->response();
     }

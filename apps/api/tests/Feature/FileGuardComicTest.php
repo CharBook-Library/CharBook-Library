@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Subscription;
 use App\Models\User;
 use App\Services\FileGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -93,7 +94,13 @@ class FileGuardComicTest extends TestCase
         $normal = User::factory()->create(['creator_level' => 'basic', 'subscription_tier' => 'free']);
         $verified = User::factory()->create(['creator_level' => 'verified', 'subscription_tier' => 'free']);
         $featured = User::factory()->create(['creator_level' => 'featured', 'subscription_tier' => 'free']);
-        $plus = User::factory()->create(['creator_level' => 'basic', 'subscription_tier' => 'premium_plus']);
+        // Premium Plus se acredita con una suscripción REAL vigente (fuente única);
+        // subscription_tier por sí solo ya no concede entitlement.
+        $plus = User::factory()->create(['creator_level' => 'basic']);
+        Subscription::create([
+            'user_id' => $plus->id, 'plan' => 'premium_plus', 'status' => 'active',
+            'current_period_end' => now()->addMonth(),
+        ]);
 
         $this->assertSame(250 * 1024 * 1024, $g->premiumWorkMaxBytes($normal));
         $this->assertSame(500 * 1024 * 1024, $g->premiumWorkMaxBytes($verified));

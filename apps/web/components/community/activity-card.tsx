@@ -23,6 +23,7 @@ import { socialApi } from "@/lib/api-social";
 import { useAuth } from "@/hooks/use-auth";
 import { ReportButton } from "@/components/report/report-button";
 import { PlusBadge } from "@/components/premium/plus-badge";
+import { BookCover } from "@/components/book/book-cover";
 import type { Activity, ActivityType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -201,9 +202,7 @@ export function ActivityCard({ activity }: { activity: Activity }) {
           className="mt-3 flex gap-3 rounded-xl border border-border/50 bg-background/40 p-3 transition-colors hover:border-primary/40"
         >
           <div className="relative h-20 w-14 shrink-0 overflow-hidden rounded-md border border-border/40 shadow-sm">
-            {book.cover && (
-              <Image src={book.cover} alt={book.title} fill sizes="56px" className="object-cover" />
-            )}
+            <BookCover src={book.cover} title={book.title} sizes="56px" compact className="object-cover" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="line-clamp-2 font-serif font-bold leading-tight">{book.title}</div>
@@ -331,7 +330,7 @@ export function ActivityCard({ activity }: { activity: Activity }) {
                     </button>
                   ) : isAuthenticated ? (
                     <div className="mt-1">
-                      <ReportButton targetType="comment" targetId={c.id} variant="icon" />
+                      <ReportButton targetType="activity_comment" targetId={c.id} variant="icon" />
                     </div>
                   ) : null}
                 </li>

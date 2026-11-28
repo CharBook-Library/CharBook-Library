@@ -28,9 +28,20 @@
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="SCOUT_DRIVER" value="collection"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <env name="AI_SUMMARIES_PROVIDER" value="null"/>
+        <env name="ANTHROPIC_API_KEY" value=""/>
+        <env name="GEMINI_API_KEY" value=""/>
+        <env name="DIDIT_API_KEY" value=""/>
+        <env name="DIDIT_WEBHOOK_SECRET" value=""/>
+        <env name="DIDIT_WORKFLOW_ID" value=""/>
+        <env name="SHUFTI_CLIENT_ID" value=""/>
+        <env name="SHUFTI_SECRET_KEY" value=""/>
+        <env name="LEGAL_ENFORCE" value="false"/>
+        <env name="CONSENT_LEDGER_KEY" value="test-consent-ledger-key"/>
     </php>
 </phpunit>

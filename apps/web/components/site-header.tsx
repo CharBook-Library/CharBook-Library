@@ -61,7 +61,7 @@ function SiteHeaderContent({ pathname }: { pathname: string | null }) {
   const { setOpen: setSearchOpen } = useSearch();
   const tNav = useTranslations("nav");
   const tHeader = useTranslations("header");
-  const subscriptionTier = user?.subscription_tier ?? "free";
+  const subscriptionTier = user?.plan ?? user?.subscription_tier ?? "free";
   const isPremiumMember = subscriptionTier === "premium" || subscriptionTier === "premium_plus";
 
   // Saldo de CharCoins para el acceso rápido del menú (silencioso si falla)
@@ -81,7 +81,6 @@ function SiteHeaderContent({ pathname }: { pathname: string | null }) {
     { label: tNav("catalog"), href: "/catalogo" },
     { label: tNav("creators"), href: "/creadores" },
     { label: tNav("community"), href: "/comunidad" },
-    ...(!isPremiumMember ? [{ label: "Premium", href: "/premium" }] : []),
     { label: tNav("free"), href: "/catalogo?access_type=free" },
   ];
 
@@ -97,13 +96,13 @@ function SiteHeaderContent({ pathname }: { pathname: string | null }) {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border/40 bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 md:px-6">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 lg:gap-4 lg:px-6">
         {/* Logo */}
         <Link href="/" className="group flex items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-amber-400 shadow-sm transition-transform group-hover:scale-105">
             <BookOpen className="h-5 w-5 text-primary-foreground" strokeWidth={2.5} />
           </div>
-          <div className="hidden sm:block">
+          <div className="hidden sm:block md:hidden lg:block">
             <div className="font-serif text-lg font-bold leading-none tracking-tight">
               CharBook
             </div>
@@ -122,7 +121,7 @@ function SiteHeaderContent({ pathname }: { pathname: string | null }) {
                 key={link.href}
                 href={link.href}
                 className={cn(
-                  "rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                  "rounded-md px-2 py-2 text-sm font-medium transition-colors xl:px-3",
                   active
                     ? "text-primary"
                     : "text-muted-foreground hover:text-foreground"
@@ -142,7 +141,7 @@ function SiteHeaderContent({ pathname }: { pathname: string | null }) {
             onClick={() => setSearchOpen(true)}
             onFocus={preloadCommandPalette}
             onPointerEnter={preloadCommandPalette}
-            className="hidden h-9 items-center gap-2 rounded-md border border-border/60 bg-card px-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground md:flex"
+            className="hidden h-9 items-center gap-2 rounded-md border border-border/60 bg-card px-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground xl:flex"
           >
             <Search className="h-3.5 w-3.5" />
             <span>{tHeader("search_placeholder")}</span>
@@ -158,7 +157,7 @@ function SiteHeaderContent({ pathname }: { pathname: string | null }) {
             onClick={() => setSearchOpen(true)}
             onFocus={preloadCommandPalette}
             onPointerEnter={preloadCommandPalette}
-            className="text-muted-foreground hover:text-foreground md:hidden"
+            className="text-muted-foreground hover:text-foreground xl:hidden"
             aria-label={tHeader("search_aria")}
           >
             <Search className="h-5 w-5" />

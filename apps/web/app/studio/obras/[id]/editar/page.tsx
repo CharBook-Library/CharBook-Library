@@ -18,7 +18,7 @@ import { CategoryPicker } from "@/components/studio/category-picker";
 import { ChaptersBuilder } from "@/components/studio/chapters-builder";
 import { BookFileUploader } from "@/components/studio/book-file-uploader";
 import { ComicPagesBuilder } from "@/components/studio/comic-pages-builder";
-import { ChapterMonetizationEditor } from "@/components/studio/chapter-monetization-editor";
+import { WorkMonetizationEditor } from "@/components/studio/work-monetization-editor";
 import { worksApi } from "@/lib/api-creator";
 import { cn } from "@/lib/utils";
 import type { AgeRating } from "@/lib/types";
@@ -88,6 +88,7 @@ export default function EditWorkPage({
   const [commentsMode, setCommentsMode] = useState<"on" | "followers_only" | "off">("on");
   const [ratingsEnabled, setRatingsEnabled] = useState(true);
   const [allowDownload, setAllowDownload] = useState(false);
+  const [allowAiSummaries, setAllowAiSummaries] = useState(true);
   const [seoTitle, setSeoTitle] = useState("");
   const [seoDescription, setSeoDescription] = useState("");
   const [seoKeywords, setSeoKeywords] = useState<string[]>([]);
@@ -117,6 +118,7 @@ export default function EditWorkPage({
     setCommentsMode(w.comments_mode ?? "on");
     setRatingsEnabled(w.ratings_enabled ?? true);
     setAllowDownload(!!w.allow_download);
+    setAllowAiSummaries(w.allow_ai_summaries !== false);
     setSeoTitle(w.seo_title ?? "");
     setSeoDescription(w.seo_description ?? "");
     setSeoKeywords(w.seo_keywords ?? []);
@@ -143,6 +145,7 @@ export default function EditWorkPage({
         comments_mode: commentsMode,
         ratings_enabled: ratingsEnabled,
         allow_download: allowDownload,
+        allow_ai_summaries: allowAiSummaries,
         seo_title: seoTitle.trim() || null,
         seo_description: seoDescription.trim() || null,
         seo_keywords: seoKeywords.length ? seoKeywords : null,
@@ -258,7 +261,7 @@ export default function EditWorkPage({
 
         {/* Tabs */}
         <div className="flex gap-1 overflow-x-auto border-t border-border/60 px-3 py-2 sm:px-6 lg:px-10">
-          {TABS.filter((t) => t.key !== "monetization" || workFormat === "serie" || workFormat === "comic").map((t) => {
+          {TABS.map((t) => {
             const Icon = t.icon;
             const active = tab === t.key;
             return (
@@ -337,9 +340,11 @@ export default function EditWorkPage({
 
         {tab === "content" && <ContentTab workFormat={workFormat} workId={workId} workIsPublished={isPublished} />}
 
-        {tab === "monetization" && (workFormat === "serie" || workFormat === "comic") && (
+        {tab === "monetization" && (
           <MonetizationTab
             workId={workId}
+            workFormat={workFormat}
+            workCoinPrice={Number(w.work_coin_price ?? 0)}
             monetization={w.monetization ?? null}
             inUnlimitedCatalog={Boolean(w.in_unlimited_catalog)}
             onSaved={invalidate}
@@ -351,6 +356,7 @@ export default function EditWorkPage({
             commentsMode={commentsMode} setCommentsMode={setCommentsMode}
             ratingsEnabled={ratingsEnabled} setRatingsEnabled={setRatingsEnabled}
             allowDownload={allowDownload} setAllowDownload={setAllowDownload}
+            allowAiSummaries={allowAiSummaries} setAllowAiSummaries={setAllowAiSummaries}
             seoTitle={seoTitle} setSeoTitle={setSeoTitle}
             seoDescription={seoDescription} setSeoDescription={setSeoDescription}
             seoKeywords={seoKeywords} setSeoKeywords={setSeoKeywords}
@@ -541,20 +547,26 @@ function ContentTab({
 // ═══════════════════════════════════════════════════════════
 function MonetizationTab({
   workId,
+  workFormat,
+  workCoinPrice,
   monetization,
   inUnlimitedCatalog,
   onSaved,
 }: {
   workId: number;
+  workFormat: WorkFormat;
+  workCoinPrice: number;
   monetization: any;
   inUnlimitedCatalog: boolean;
   onSaved: () => void;
 }) {
   return (
-    <ChapterMonetizationEditor
+    <WorkMonetizationEditor
       workId={workId}
-      initialMonetization={monetization}
-      initialInUnlimitedCatalog={inUnlimitedCatalog}
+      workFormat={workFormat}
+      workCoinPrice={workCoinPrice}
+      monetization={monetization}
+      inUnlimitedCatalog={inUnlimitedCatalog}
       onSaved={onSaved}
     />
   );
@@ -565,6 +577,7 @@ function SettingsTab(props: any) {
     commentsMode, setCommentsMode,
     ratingsEnabled, setRatingsEnabled,
     allowDownload, setAllowDownload,
+    allowAiSummaries, setAllowAiSummaries,
     seoTitle, setSeoTitle, seoDescription, setSeoDescription,
     seoKeywords, setSeoKeywords, seoKeywordDraft, setSeoKeywordDraft, addSeoKeyword,
     authorNoteStart, setAuthorNoteStart, authorNoteEnd, setAuthorNoteEnd,
@@ -605,7 +618,19 @@ function SettingsTab(props: any) {
             <input type="checkbox" checked={allowDownload}
               onChange={(e) => setAllowDownload(e.target.checked)} className="h-3.5 w-3.5" />
             <span className="text-sm">
-              {allowDownload ? "Permitida — los lectores pueden descargar la obra (EPUB)" : "No permitida — solo lectura en la plataforma"}
+              {allowDownload ? "Permitida — los miembros Premium Plus pueden descargarla en PDF o EPUB con marca personal" : "No permitida — solo lectura en la plataforma"}
+            </span>
+          </label>
+        </Field>
+
+        <Field label="Resúmenes con IA">
+          <label className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2.5 cursor-pointer">
+            <input type="checkbox" checked={allowAiSummaries}
+              onChange={(e) => setAllowAiSummaries(e.target.checked)} className="h-3.5 w-3.5" />
+            <span className="text-sm">
+              {allowAiSummaries
+                ? "Permitidos — los lectores Premium Plus pueden pedir un resumen de tus capítulos"
+                : "Desactivados — tu obra no se envía a la IA para resumirla"}
             </span>
           </label>
         </Field>

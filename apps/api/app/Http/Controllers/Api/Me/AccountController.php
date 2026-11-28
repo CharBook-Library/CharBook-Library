@@ -3,10 +3,14 @@
 namespace App\Http\Controllers\Api\Me;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Services\Account\PasswordSetupChallenge;
 use App\Services\FileGuard;
+use App\Services\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\Validation\ValidationException;
@@ -17,27 +21,27 @@ use Illuminate\Validation\ValidationException;
 class AccountController extends Controller
 {
     /** POST /api/me/avatar (multipart) */
-    public function uploadAvatar(Request $request): JsonResponse
+    public function uploadAvatar(Request $request, MediaStorage $mediaStorage): JsonResponse
     {
         $request->validate([
             'avatar' => ['required', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
         ]);
 
         // Validación de seguridad real (MIME + getimagesize). Alineado a JPG/PNG/WebP.
-        app(FileGuard::class)->validateImage($request->file('avatar'), 'avatar');
+        $ext = app(FileGuard::class)->validateImage($request->file('avatar'), 'avatar');
 
         $user = $request->user();
-        $disk = config('filesystems.public_disk', 'public');
-        $path = $request->file('avatar')->store('avatars/' . $user->id, $disk);
+        $path = 'avatars/' . $user->id . '/' . Str::random(40) . '.' . $ext;
+        $mediaStorage->storeUploaded($request->file('avatar'), $path, cover: true);
+        $url = $mediaStorage->coverUrl($path);
+        abort_unless($url, 503, 'No se pudo publicar el avatar en el almacenamiento de medios.');
 
-        // Si Storage tiene URL pública, usarla; si no, dejar path relativo.
         try {
-            $url = Storage::disk($disk)->url($path);
-        } catch (\Throwable) {
-            $url = '/storage/' . $path;
+            $user->update(['avatar' => $url]);
+        } catch (\Throwable $e) {
+            $mediaStorage->deleteCover($path);
+            throw $e;
         }
-
-        $user->update(['avatar' => $url]);
 
         return response()->json([
             'avatar' => $url,
@@ -65,22 +69,94 @@ class AccountController extends Controller
         ]);
     }
 
-    /** PATCH /api/me/password */
-    public function changePassword(Request $request): JsonResponse
+    /**
+     * POST /api/me/password/challenge
+     * Envía el código de verificación necesario para CREAR una contraseña en una
+     * cuenta que hoy entra solo con Google. Sin este paso, un bearer token
+     * robado podría fabricar una credencial permanente.
+     */
+    public function sendPasswordChallenge(Request $request, PasswordSetupChallenge $challenge): JsonResponse
     {
-        $data = $request->validate([
-            'current_password' => ['nullable', 'current_password'],
-            'password' => ['required', 'confirmed', PasswordRule::min(8)->letters()->numbers()],
-        ]);
         $user = $request->user();
-        // Si el usuario ya tenía password, exigir current
-        if ($user->password && empty($data['current_password'])) {
+
+        if ($user->password) {
             throw ValidationException::withMessages([
-                'current_password' => ['La contraseña actual es obligatoria.'],
+                'password' => ['Tu cuenta ya tiene contraseña: usa tu contraseña actual para cambiarla.'],
             ]);
         }
+
+        // Solo se propagan los dos relojes; nunca el código, el hash, la clave
+        // del limitador ni el correo.
+        ['expires_in_minutes' => $expiresIn, 'retry_after_seconds' => $retryAfter] = $challenge->send($user);
+
+        return response()->json([
+            'message' => 'Código enviado a tu correo.',
+            'expires_in_minutes' => $expiresIn,
+            'retry_after_seconds' => $retryAfter,
+        ]);
+    }
+
+    /** PATCH /api/me/password */
+    public function changePassword(Request $request, PasswordSetupChallenge $challenge): JsonResponse
+    {
+        $user = $request->user();
+        $hasLocalPassword = (bool) $user->password;
+
+        $rules = [
+            'password' => ['required', 'confirmed', PasswordRule::min(8)->letters()->numbers()],
+        ];
+
+        if ($hasLocalPassword) {
+            // Flujo normal: quien ya tiene contraseña demuestra que la conoce.
+            $rules['current_password'] = ['required', 'current_password'];
+        } else {
+            // Cuenta SIN credencial local (Google): la sesión actual no prueba
+            // identidad suficiente para crear una credencial permanente. Se exige
+            // un código enviado al correo confirmado — verificación FUERA de la
+            // sesión. Antes este caso se saltaba el guard por completo y bastaba
+            // un bearer token para fijar contraseña (persistencia de takeover).
+            $rules['email_code'] = ['required', 'string', 'size:6'];
+        }
+
+        $data = $request->validate($rules);
+
+        if (! $hasLocalPassword && ! $challenge->verify($user, $data['email_code'])) {
+            Log::channel('security')->warning(
+                'Intento fallido de crear contraseña en cuenta sin credencial local.',
+                ['user_id' => $user->id]
+            );
+            throw ValidationException::withMessages([
+                'email_code' => ['Código incorrecto o expirado.'],
+            ]);
+        }
+
         $user->update(['password' => \Hash::make($data['password'])]);
-        return response()->json(['message' => 'Contraseña actualizada.']);
+
+        // Seguridad: un cambio de contraseña invalida las DEMÁS sesiones
+        // (posible dispositivo robado/comprometido). Se conserva la sesión
+        // actual para no expulsar a quien acaba de cambiarla. Coherente con
+        // el flujo de recuperación, que revoca todos los tokens.
+        $currentTokenId = $user->currentAccessToken()?->id;
+        $revoked = $user->tokens()
+            ->when($currentTokenId, fn ($q) => $q->where('id', '!=', $currentTokenId))
+            ->delete();
+
+        // Evento de seguridad SIN códigos ni secretos: solo qué pasó y a quién.
+        Log::channel('security')->info(
+            $hasLocalPassword
+                ? 'Contraseña cambiada; otras sesiones revocadas.'
+                : 'Contraseña creada en cuenta sin credencial local, tras verificación por correo; otras sesiones revocadas.',
+            [
+                'user_id' => $user->id,
+                'revoked_sessions' => $revoked,
+                'verification' => $hasLocalPassword ? 'current_password' : 'email_code',
+            ]
+        );
+
+        return response()->json([
+            'message' => 'Contraseña actualizada. Se cerraron tus otras sesiones.',
+            'revoked_sessions' => $revoked,
+        ]);
     }
 
     /** PATCH /api/me/preferences */
@@ -143,16 +219,75 @@ class AccountController extends Controller
         ]);
     }
 
-    /** DELETE /api/me/account — soft-delete */
+    /** DELETE /api/me/account — elimina la cuenta tras reautenticar. */
     public function deleteAccount(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'password' => ['required_with:has_password', 'current_password'],
-            'confirm' => ['required', 'in:ELIMINAR'],
-        ]);
         $user = $request->user();
-        $user->tokens()->delete();
-        $user->delete();
+        $rules = [
+            'confirm' => ['required', 'in:ELIMINAR'],
+        ];
+        if ($user->password) {
+            $rules['password'] = ['required', 'current_password'];
+        }
+        $request->validate($rules);
+
+        $deleted = DB::transaction(function () use ($user): bool {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            if ($this->hasFinancialHistory($lockedUser)) {
+                return false;
+            }
+
+            $lockedUser->tokens()->delete();
+            $lockedUser->delete();
+
+            return true;
+        });
+
+        if (! $deleted) {
+            return response()->json([
+                'message' => 'Esta cuenta tiene historial financiero y requiere un proceso de cierre asistido.',
+            ], 409);
+        }
+
         return response()->json(['message' => 'Tu cuenta ha sido eliminada.']);
+    }
+
+    private function hasFinancialHistory(User $user): bool
+    {
+        if ($user->stripe_customer_id || $user->stripe_account_id) {
+            return true;
+        }
+
+        $references = [
+            ['coin_transactions', 'user_id'],
+            ['subscriptions', 'user_id'],
+            ['creator_coin_transactions', 'creator_id'],
+            ['unlocks', 'user_id'],
+            ['ad_rewards', 'user_id'],
+            ['revenue_events', 'user_id'],
+            ['revenue_events', 'creator_id'],
+            ['creator_earnings', 'creator_id'],
+            ['payouts', 'creator_id'],
+        ];
+
+        foreach ($references as [$table, $column]) {
+            if (DB::table($table)->where($column, $user->id)->exists()) {
+                return true;
+            }
+        }
+
+        return DB::table('wallets')
+            ->where('user_id', $user->id)
+            ->where(fn ($query) => $query
+                ->where('premium_balance', '<>', 0)
+                ->orWhere('reward_balance', '<>', 0))
+            ->exists()
+            || DB::table('creator_wallets')
+                ->where('user_id', $user->id)
+                ->where(fn ($query) => $query
+                    ->where('pending_coins', '<>', 0)
+                    ->orWhere('available_coins', '<>', 0)
+                    ->orWhere('lifetime_coins', '<>', 0))
+                ->exists();
     }
 }

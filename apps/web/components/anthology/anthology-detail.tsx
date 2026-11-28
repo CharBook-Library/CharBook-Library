@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { BookCover } from "@/components/book/book-cover";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Library,
@@ -300,15 +301,7 @@ export function AnthologyDetail({ initial }: AnthologyDetailProps) {
                         className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent disabled:opacity-50"
                       >
                         <div className="relative h-12 w-8 shrink-0 overflow-hidden rounded border border-border/40">
-                          {book.cover && (
-                            <Image
-                              src={book.cover}
-                              alt=""
-                              fill
-                              sizes="32px"
-                              className="object-cover"
-                            />
-                          )}
+                          <BookCover src={book.cover} title={book.title} alt="" sizes="32px" compact className="object-cover" />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="line-clamp-1 text-sm font-medium">

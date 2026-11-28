@@ -1,4 +1,5 @@
-const BOOK_FILE_PATH = /^\/api\/books\/[^/]+\/file-proxy(?:-signed)?$/;
+const BOOK_FILE_PATH = /^\/api\/books\/[^/]+\/file-proxy(?:-signed|-private)?$/;
+const PRIVATE_BOOK_FILE_PATH = /^\/api\/books\/[^/]+\/file-proxy-private$/;
 const CHAPTER_FILE_PATH = /^\/api\/chapters\/\d+\/file-proxy$/;
 
 function normalizedOrigin(raw: string): string | null {
@@ -49,4 +50,16 @@ export function isAllowedFileTarget(
   }
 
   return additionalOrigins(configuredAdditionalOrigins).has(target.origin);
+}
+
+export function allowsPrivateFileDestination(fetchDest: string | null): boolean {
+  return fetchDest === null || fetchDest === "" || fetchDest === "empty";
+}
+
+export function needsReaderSession(target: URL, apiUrl: string): boolean {
+  const apiOrigin = normalizedOrigin(apiUrl);
+
+  return Boolean(apiOrigin)
+    && target.origin === apiOrigin
+    && PRIVATE_BOOK_FILE_PATH.test(target.pathname);
 }

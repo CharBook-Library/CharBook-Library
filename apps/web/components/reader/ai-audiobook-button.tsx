@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Headphones, X, Sparkles, Play, FileText, Check, Clock, type LucideIcon } from "lucide-react";
+import { Headphones, X, Sparkles, Play, Check, Clock, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { useEntitlements } from "@/hooks/use-entitlements";
@@ -19,19 +19,6 @@ export function AiAudiobookButton({ muted }: { muted?: string }) {
         <Headphones className="h-4 w-4" />
       </ToolbarIcon>
       {open && <AudiobookModal onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-/* Botón "Resumen IA" — opción aparte, también próximamente (Premium Plus). */
-export function AiSummaryButton({ muted }: { muted?: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <ToolbarIcon onClick={() => setOpen(true)} label="Resumen IA (Premium Plus)" muted={muted}>
-        <FileText className="h-4 w-4" />
-      </ToolbarIcon>
-      {open && <SummaryModal onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -160,41 +147,6 @@ function AudiobookModal({ onClose }: { onClose: () => void }) {
           >
             <Play className="h-4 w-4" /> Reproducir audiolibro · Próximamente
           </button>
-        </div>
-      )}
-    </PlusModal>
-  );
-}
-
-function SummaryModal({ onClose }: { onClose: () => void }) {
-  const { isPremiumPlus } = useEntitlements();
-  return (
-    <PlusModal title="Resumen IA" subtitle="Resúmenes inteligentes de tus lecturas." icon={FileText} onClose={onClose}>
-      {!isPremiumPlus ? (
-        <FeatureLock
-          requires="premium_plus"
-          title="Exclusivo de Premium Plus"
-          description="Los resúmenes inteligentes son una función de Premium Plus."
-        />
-      ) : (
-        <div className="space-y-3">
-          {[
-            { t: "Resumen del libro", d: "Un vistazo rápido de la obra completa." },
-            { t: "Resumen del capítulo", d: "Repasa lo esencial de este capítulo." },
-          ].map((row) => (
-            <div key={row.t} className="rounded-xl border border-border/60 bg-background p-4">
-              <p className="flex items-center justify-between gap-2 text-sm font-semibold">
-                {row.t}
-                <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  <Clock className="h-2.5 w-2.5" /> Próximamente
-                </span>
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">{row.d}</p>
-            </div>
-          ))}
-          <p className="text-center text-xs text-muted-foreground">
-            Resúmenes inteligentes próximamente para miembros Premium Plus.
-          </p>
         </div>
       )}
     </PlusModal>

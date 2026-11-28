@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isAllowedFileTarget } from "../lib/server/file-proxy-policy.ts";
+import { allowsPrivateFileDestination, isAllowedFileTarget, needsReaderSession } from "../lib/server/file-proxy-policy.ts";
 import { safeLocalReturnPath } from "../lib/server/oauth-policy.ts";
 
 const apiUrl = "http://localhost:8000";
@@ -68,11 +68,61 @@ describe("isAllowedFileTarget", () => {
   });
 });
 
+describe("needsReaderSession", () => {
+  it("sends the reader session only to the private book route of the API", () => {
+    const privateUrl = new URL("http://localhost:8000/api/books/demo/file-proxy-private?expires=1&u=5&v=x&signature=y");
+    assert.equal(isAllowedFileTarget(privateUrl, apiUrl), true);
+    assert.equal(needsReaderSession(privateUrl, apiUrl), true);
+    assert.equal(needsReaderSession(new URL("http://localhost:8000/api/books/demo/file-proxy"), apiUrl), false);
+    assert.equal(needsReaderSession(new URL("http://localhost:8000/api/books/demo/file-proxy-signed"), apiUrl), false);
+    assert.equal(needsReaderSession(new URL("http://localhost:8000/api/chapters/42/file-proxy"), apiUrl), false);
+  });
+
+  it("never sends the session to another host", () => {
+    assert.equal(
+      needsReaderSession(new URL("https://files.charbook.example/api/books/demo/file-proxy-private"), apiUrl),
+      false,
+    );
+    assert.equal(
+      needsReaderSession(new URL("http://localhost.attacker.test/api/books/demo/file-proxy-private"), apiUrl),
+      false,
+    );
+    assert.equal(
+      needsReaderSession(new URL("http://localhost:8000/api/books/demo/file-proxy-private/extra"), apiUrl),
+      false,
+    );
+  });
+});
+
+describe("allowsPrivateFileDestination", () => {
+  it("serves private files only to the reader's own fetch requests", () => {
+    assert.equal(allowsPrivateFileDestination("empty"), true);
+    assert.equal(allowsPrivateFileDestination(null), true);
+    assert.equal(allowsPrivateFileDestination("document"), false);
+    assert.equal(allowsPrivateFileDestination("iframe"), false);
+    assert.equal(allowsPrivateFileDestination("embed"), false);
+    assert.equal(allowsPrivateFileDestination("object"), false);
+  });
+});
+
 describe("safeLocalReturnPath", () => {
   it("accepts local paths and rejects protocol-relative redirects", () => {
     assert.equal(safeLocalReturnPath("/biblioteca?tab=leyendo"), "/biblioteca?tab=leyendo");
     assert.equal(safeLocalReturnPath("//attacker.test/path"), "/");
     assert.equal(safeLocalReturnPath("https://attacker.test/path"), "/");
     assert.equal(safeLocalReturnPath(null), "/");
+  });
+
+  it("rejects ambiguous or non-navigation targets", () => {
+    assert.equal(safeLocalReturnPath("javascript:void(0)"), "/");
+    assert.equal(safeLocalReturnPath("/\\example.test"), "/");
+    assert.equal(safeLocalReturnPath("/.//example.test"), "/");
+  });
+
+  it("preserves the path, query and fragment of a local destination", () => {
+    assert.equal(
+      safeLocalReturnPath("/ajustes/seguridad?tab=2fa#sesiones"),
+      "/ajustes/seguridad?tab=2fa#sesiones",
+    );
   });
 });

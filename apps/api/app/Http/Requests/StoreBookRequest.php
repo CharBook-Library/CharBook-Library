@@ -47,6 +47,7 @@ class StoreBookRequest extends FormRequest
             // Flags
             'is_published' => ['nullable', 'boolean'],
             'is_featured' => ['nullable', 'boolean'],
+            'allow_download' => ['nullable', 'boolean'],
         ];
     }
 
@@ -72,6 +73,7 @@ class StoreBookRequest extends FormRequest
         $this->merge([
             'is_published' => $this->boolean('is_published', true),
             'is_featured' => $this->boolean('is_featured', false),
+            'allow_download' => $this->boolean('allow_download', false),
         ]);
 
         // Parsea category_ids si viene como string CSV o JSON

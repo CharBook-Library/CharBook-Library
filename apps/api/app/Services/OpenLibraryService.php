@@ -35,7 +35,7 @@ class OpenLibraryService
 
             return $this->normalize($data, $isbn);
         } catch (\Throwable $e) {
-            Log::warning('OpenLibrary ISBN lookup failed: ' . $e->getMessage());
+            Log::warning('OpenLibrary ISBN lookup failed.', ['exception' => $e::class]);
             return null;
         }
     }
@@ -73,7 +73,7 @@ class OpenLibraryService
                     : null,
             ];
         } catch (\Throwable $e) {
-            Log::warning('OpenLibrary title lookup failed: ' . $e->getMessage());
+            Log::warning('OpenLibrary title lookup failed.', ['exception' => $e::class]);
             return null;
         }
     }

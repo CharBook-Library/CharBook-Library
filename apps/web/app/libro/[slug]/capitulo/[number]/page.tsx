@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { BookOpen } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, isApiNotFound } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { PremiumReader, type ReaderTocItem } from "@/components/reader/premium-reader";
 import { ChapterPdf } from "@/components/reader/chapter-pdf";
+import { ReaderAttribution } from "@/components/reader/reader-attribution";
 import { ChapterPaywall } from "@/components/monetization/chapter-paywall";
 import { BookViewTracker } from "@/components/book/book-view-tracker";
 import { ComicViewer } from "../../leer/comic-viewer";
@@ -19,18 +20,23 @@ interface PageProps {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug, number } = await params;
+  if (!/^\d{1,6}$/.test(number)) return { title: "Capítulo no encontrado" };
   try {
     const res = await api.books.chapter(slug, Number(number));
     return {
       title: `${res.data.title} · Capítulo ${res.data.number} · ${res.book.title}`,
     };
-  } catch {
-    return { title: "Capítulo no encontrado" };
+  } catch (error) {
+    if (isApiNotFound(error) || (error instanceof Error && error.message.includes("API 402"))) {
+      return { title: "Capítulo no encontrado" };
+    }
+    throw error;
   }
 }
 
 export default async function ChapterReaderPage({ params }: PageProps) {
   const { slug, number } = await params;
+  if (!/^\d{1,6}$/.test(number)) notFound();
 
   let res;
   try {
@@ -41,7 +47,8 @@ export default async function ChapterReaderPage({ params }: PageProps) {
     if (msg.includes("API 402")) {
       return <ChapterPaywall slug={slug} number={Number(number)} />;
     }
-    notFound();
+    if (isApiNotFound(e)) notFound();
+    throw e;
   }
 
   const { data: chapter, book, prev, next } = res!;
@@ -121,6 +128,7 @@ export default async function ChapterReaderPage({ params }: PageProps) {
       nextHref={nextHref}
       plainText={chapter.body ?? ""}
       mediaMode={isMedia}
+      summary={!isMedia && chapter.body ? { chapterNumber: chapter.number, allowed: book.allow_ai_summaries !== false } : undefined}
     >
       <BookViewTracker slug={slug} />
       <header className={cn("mb-10 text-center", isMedia && "mx-auto max-w-3xl px-4")}>
@@ -174,7 +182,7 @@ export default async function ChapterReaderPage({ params }: PageProps) {
                   {" "}
                   El autor ha subido un archivo:{" "}
                   <a href={chapter.file_url} target="_blank" rel="noreferrer" className="text-primary underline">
-                    descargar {chapter.file_type ?? "archivo"}
+                    abrir {chapter.file_type ?? "archivo"}
                   </a>
                 </>
               )}
@@ -215,6 +223,8 @@ export default async function ChapterReaderPage({ params }: PageProps) {
           <p className="mt-2 text-sm opacity-80">¡Gracias por leer!</p>
         </div>
       )}
+
+      {book.work_format && <ReaderAttribution />}
     </PremiumReader>
   );
 }

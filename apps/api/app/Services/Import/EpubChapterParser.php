@@ -31,6 +31,16 @@ class EpubChapterParser implements ChapterParser
     /** Mínimo de caracteres reales para considerar una página un capítulo. */
     private const MIN_CHARS = 100;
 
+    private const MAX_TEXT_BYTES = 16 * 1024 * 1024;
+
+    private const DISTRIBUTOR_START = '/\*{3}\s*START OF (?:THE|THIS) PROJECT GUTENBERG E-?BOOK[^*]*\*{3}/iu';
+
+    private const DISTRIBUTOR_END = '/\*{3}\s*END OF (?:THE|THIS) PROJECT GUTENBERG E-?BOOK[^*]*\*{3}/iu';
+
+    private const LEADING_CREDIT = '/^(?:.*project gutenberg|produced by|e-?text prepared by|this e-?book was produced by|(?:note:\s*)?images of the original pages)/isu';
+
+    private const TRAILING_CREDIT = '/^(?:end of (?:the )?project gutenberg|end of this project gutenberg)/iu';
+
     private FileGuard $guard;
 
     public function __construct(?FileGuard $guard = null)
@@ -71,6 +81,7 @@ class EpubChapterParser implements ChapterParser
 
             // 1) Candidatos en orden de lectura real (spine), descartando nav/portada-imagen.
             $candidates = [];
+            $textBytes = 0;
             foreach ($spine as $idref) {
                 $item = $manifest[$idref] ?? null;
                 if (! $item || ! $this->isXhtml($item)) {
@@ -84,13 +95,17 @@ class EpubChapterParser implements ChapterParser
                 if ($xhtml === null) {
                     continue;
                 }
+                $text = $this->xhtmlToText($xhtml);
+                $this->assertTextBudget($textBytes += strlen($text));
                 $candidates[] = [
                     'title' => $tocMap[$item['href']] ?? $this->titleFromXhtml($xhtml) ?? '',
-                    'text' => $this->xhtmlToText($xhtml),
+                    'text' => $text,
                     'hasImages' => preg_match('/<(img|image|svg)\b/i', $xhtml) === 1,
                     'technical' => isset($technical[$item['href']]),
                 ];
             }
+
+            $candidates = $this->withoutDistributorNotice($candidates);
 
             // 2) Filtrar páginas técnicas / vacías / demasiado cortas.
             $kept = array_values(array_filter($candidates, fn ($c) => ! $this->shouldSkip($c)));
@@ -129,6 +144,287 @@ class EpubChapterParser implements ChapterParser
         } finally {
             $zip->close();
         }
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function spineTexts(string $absolutePath): array
+    {
+        $zip = new \ZipArchive;
+        if ($zip->open($absolutePath) !== true) {
+            throw new \RuntimeException('No se pudo abrir el EPUB (ZIP inválido).');
+        }
+
+        try {
+            $opfPath = $this->findOpfPath($zip);
+            $opfXml = $this->read($zip, $opfPath);
+            if ($opfXml === null) {
+                throw new \RuntimeException('EPUB mal formado: falta el paquete OPF.');
+            }
+
+            [$manifest, $spine] = $this->parseOpf($this->guard->loadXmlSafe($opfXml, 'file'), $this->dirOf($opfPath));
+
+            $texts = [];
+            $textBytes = 0;
+            foreach ($spine as $idref) {
+                $item = $manifest[$idref] ?? null;
+                $xhtml = ($item && $this->isXhtml($item)) ? $this->read($zip, $item['href']) : null;
+                $text = $xhtml === null ? '' : $this->xhtmlToText($xhtml);
+                $this->assertTextBudget($textBytes += strlen($text));
+                $texts[] = $text;
+            }
+
+            return $texts;
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /** @return list<array{index:int, part:int, title:string, text:string}> */
+    public function readingSections(string $absolutePath): array
+    {
+        $zip = new \ZipArchive;
+        if ($zip->open($absolutePath) !== true) {
+            throw new \RuntimeException('No se pudo abrir el EPUB (ZIP inválido).');
+        }
+
+        try {
+            $opfPath = $this->findOpfPath($zip);
+            $opfXml = $this->read($zip, $opfPath);
+            if ($opfXml === null) {
+                throw new \RuntimeException('EPUB mal formado: falta el paquete OPF.');
+            }
+
+            [$manifest, $spine, $tocId, $navHref] = $this->parseOpf($this->guard->loadXmlSafe($opfXml, 'file'), $this->dirOf($opfPath));
+            $toc = [];
+            foreach ($this->tocEntries($zip, $manifest, $tocId, $navHref) as $entry) {
+                $toc[$entry['href']][] = $entry;
+            }
+
+            $sections = [];
+            $textBytes = 0;
+            foreach ($spine as $index => $idref) {
+                $item = $manifest[$idref] ?? null;
+                if (! $item || ! $this->isXhtml($item) || str_contains((string) $item['props'], 'nav')) {
+                    continue;
+                }
+                $xhtml = $this->read($zip, $item['href']);
+                if ($xhtml === null) {
+                    continue;
+                }
+
+                $part = 0;
+                foreach ($this->splitAtAnchors($xhtml, $toc[$item['href']] ?? []) as [$title, $chunk]) {
+                    $text =trim($this->xhtmlToText(preg_replace('/\s+/u', ' ', $chunk) ?? $chunk));
+                    $this->assertTextBudget($textBytes += strlen($text));
+                    if ($text === '') {
+                        continue;
+                    }
+                    if ($title === '') {
+                        $title = $this->headingFromXhtml($chunk) ?? '';
+                    }
+                    $sections[] = [
+                        'index' => $index,
+                        'part' => $part++,
+                        'title' => trim(preg_replace('/\s+/u', ' ', $title) ?? ''),
+                        'text' => $text,
+                    ];
+                }
+            }
+
+            return $this->withoutDistributorNotice($sections);
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * @template T of array{title:string, text:string}
+     *
+     * @param  list<T>  $items
+     * @return list<T>
+     */
+    private function withoutDistributorNotice(array $items): array
+    {
+        $start = null;
+        $end = null;
+        foreach ($items as $i => $item) {
+            if ($start === null && preg_match(self::DISTRIBUTOR_START, $item['text'])) {
+                $start = $i;
+            }
+            if (preg_match(self::DISTRIBUTOR_END, $item['text'])) {
+                $end = $i;
+                break;
+            }
+        }
+        if ($start === null && $end === null) {
+            return $items;
+        }
+
+        $kept = [];
+        foreach ($items as $i => $item) {
+            if ($start !== null && $i < $start) {
+                continue;
+            }
+            if ($end !== null && $i > $end) {
+                break;
+            }
+            $text = $item['text'];
+            if ($i === $start) {
+                $text = preg_split(self::DISTRIBUTOR_START, $text, 2)[1] ?? '';
+            }
+            if ($i === $end) {
+                $text = preg_split(self::DISTRIBUTOR_END, $text, 2)[0];
+            }
+            if ($kept === []) {
+                $text = $this->trimCreditParagraphs($text, self::LEADING_CREDIT, fromEnd: false);
+            }
+            $text = trim($text);
+            if ($text === '') {
+                continue;
+            }
+            if (preg_match('/project gutenberg/i', $item['title'])) {
+                $item['title'] = '';
+            }
+            $item['text'] = $text;
+            $kept[] = $item;
+        }
+
+        while ($kept !== []) {
+            $last = array_key_last($kept);
+            $kept[$last]['text'] = trim($this->trimCreditParagraphs($kept[$last]['text'], self::TRAILING_CREDIT, fromEnd: true));
+            if ($kept[$last]['text'] !== '') {
+                break;
+            }
+            array_pop($kept);
+        }
+
+        return $kept;
+    }
+
+    private function trimCreditParagraphs(string $text, string $pattern, bool $fromEnd): string
+    {
+        $paragraphs = preg_split('/\n\s*\n/u', trim($text)) ?: [];
+        while ($paragraphs !== []) {
+            $edge = trim($fromEnd ? end($paragraphs) : reset($paragraphs));
+            if ($edge !== '' && ! preg_match($pattern, $edge)) {
+                break;
+            }
+            $fromEnd ? array_pop($paragraphs) : array_shift($paragraphs);
+        }
+
+        return implode("\n\n", $paragraphs);
+    }
+
+    /**
+     * @param  list<array{href:string, fragment:?string, title:string}>  $entries
+     * @return list<array{0:string, 1:string}>
+     */
+    private function splitAtAnchors(string $xhtml, array $entries): array
+    {
+        $cuts = [];
+        $leadTitle = '';
+        foreach ($entries as $entry) {
+            if ($entry['fragment'] === null) {
+                if ($leadTitle === '') {
+                    $leadTitle = $entry['title'];
+                }
+
+                continue;
+            }
+            $pattern = '/<[a-z][^>]*\s(?:id|name)\s*=\s*["\']'.preg_quote($entry['fragment'], '/').'["\']/i';
+            if (preg_match($pattern, $xhtml, $m, PREG_OFFSET_CAPTURE) === 1 && ! isset($cuts[$m[0][1]])) {
+                $cuts[$m[0][1]] = $entry['title'];
+            }
+        }
+
+        if ($cuts === []) {
+            return [[$leadTitle !== '' ? $leadTitle : ($entries[0]['title'] ?? ''), $xhtml]];
+        }
+
+        ksort($cuts);
+        $offsets = array_keys($cuts);
+        $chunks = [];
+        if ($offsets[0] > 0) {
+            $chunks[] = [$leadTitle, substr($xhtml, 0, $offsets[0])];
+        }
+        foreach ($offsets as $i => $offset) {
+            $end = $offsets[$i + 1] ?? strlen($xhtml);
+            $chunks[] = [$cuts[$offset], substr($xhtml, $offset, $end - $offset)];
+        }
+
+        return $chunks;
+    }
+
+    /**
+     * @param  array<string,array{href:string,type:string,props:string}>  $manifest
+     * @return list<array{href:string, fragment:?string, title:string}>
+     */
+    private function tocEntries(\ZipArchive $zip, array $manifest, ?string $tocId, ?string $navHref): array
+    {
+        try {
+            if ($tocId !== null && isset($manifest[$tocId])) {
+                $ncxPath = $manifest[$tocId]['href'];
+                $ncxXml = $this->read($zip, $ncxPath);
+                if ($ncxXml !== null) {
+                    $entries = [];
+                    $dom = $this->guard->loadXmlSafe($ncxXml, 'file');
+                    foreach ($dom->getElementsByTagNameNS('*', 'navPoint') as $navPoint) {
+                        /** @var \DOMElement $navPoint */
+                        $textNodes = $navPoint->getElementsByTagNameNS('*', 'text');
+                        $contentNodes = $navPoint->getElementsByTagNameNS('*', 'content');
+                        if ($textNodes->length === 0 || $contentNodes->length === 0) {
+                            continue;
+                        }
+                        $title = trim($textNodes->item(0)->textContent ?? '');
+                        /** @var \DOMElement $content */
+                        $content = $contentNodes->item(0);
+                        $src = $content->getAttribute('src');
+                        if ($title !== '' && $src !== '') {
+                            $entries[] = $this->tocEntry($this->dirOf($ncxPath), $src, $title);
+                        }
+                    }
+
+                    return $entries;
+                }
+            }
+
+            if ($navHref !== null) {
+                $navXml = $this->read($zip, $navHref);
+                if ($navXml !== null) {
+                    $scope = preg_match('#<nav\b[^>]*epub:type=["\']toc["\'][^>]*>(.*?)</nav>#is', $navXml, $m) ? $m[1] : $navXml;
+                    $entries = [];
+                    if (preg_match_all('#<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>#is', $scope, $links, PREG_SET_ORDER)) {
+                        foreach ($links as $link) {
+                            $title = $this->plainInline($link[2]);
+                            if ($title !== '') {
+                                $entries[] = $this->tocEntry($this->dirOf($navHref), $link[1], $title);
+                            }
+                        }
+                    }
+
+                    return $entries;
+                }
+            }
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return [];
+    }
+
+    /** @return array{href:string, fragment:?string, title:string} */
+    private function tocEntry(string $dir, string $src, string $title): array
+    {
+        $hash = strpos($src, '#');
+        $fragment = $hash === false ? '' : rawurldecode(substr($src, $hash + 1));
+
+        return [
+            'href' => $this->resolve($dir, $src),
+            'fragment' => $fragment !== '' ? $fragment : null,
+            'title' => trim(preg_replace('/\s+/u', ' ', $title) ?? ''),
+        ];
     }
 
     /**
@@ -327,10 +623,13 @@ class EpubChapterParser implements ChapterParser
             /** @var \DOMElement $spineEl */
             $spineEl = $spineNodes->item(0);
             $tocId = $spineEl->getAttribute('toc') ?: null;
+            $seen = [];
             foreach ($spineEl->getElementsByTagNameNS('*', 'itemref') as $ref) {
                 /** @var \DOMElement $ref */
                 $idref = $ref->getAttribute('idref');
-                if ($idref !== '') {
+                $key = $manifest[$idref]['href'] ?? $idref;
+                if ($idref !== '' && ! isset($seen[$key])) {
+                    $seen[$key] = true;
                     $spine[] = $idref;
                 }
             }
@@ -474,6 +773,18 @@ class EpubChapterParser implements ChapterParser
         return trim(preg_replace('/\s+/u', ' ', $text) ?? '');
     }
 
+    private function headingFromXhtml(string $html): ?string
+    {
+        if (preg_match('#<h[1-3][^>]*>(.*?)</h[1-3]>#is', $html, $m)) {
+            $title = $this->plainInline($m[1]);
+            if ($title !== '') {
+                return $title;
+            }
+        }
+
+        return null;
+    }
+
     private function titleFromXhtml(string $html): ?string
     {
         foreach (['#<title[^>]*>(.*?)</title>#is', '#<h[1-3][^>]*>(.*?)</h[1-3]>#is'] as $pattern) {
@@ -499,6 +810,13 @@ class EpubChapterParser implements ChapterParser
         }
 
         return false;
+    }
+
+    private function assertTextBudget(int $bytes): void
+    {
+        if ($bytes > self::MAX_TEXT_BYTES) {
+            throw new \RuntimeException('El EPUB contiene demasiado texto para procesarse.');
+        }
     }
 
     private function read(\ZipArchive $zip, string $path): ?string

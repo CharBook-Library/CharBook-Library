@@ -4,12 +4,12 @@ namespace App\Jobs;
 
 use App\Models\ChapterImport;
 use App\Services\Import\ImportManager;
+use App\Services\MediaStorage;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
@@ -28,7 +28,7 @@ class ParseChapterImport implements ShouldQueue
 
     public function __construct(public int $importId) {}
 
-    public function handle(ImportManager $manager): void
+    public function handle(ImportManager $manager, MediaStorage $mediaStorage): void
     {
         $import = ChapterImport::find($this->importId);
         if (! $import || $import->status === ChapterImport::STATUS_CANCELED) {
@@ -37,13 +37,21 @@ class ParseChapterImport implements ShouldQueue
 
         $import->update(['status' => ChapterImport::STATUS_PARSING]);
 
+        $localSource = null;
         try {
-            if (! $import->source_path || ! Storage::disk('local')->exists($import->source_path)) {
+            if (! $import->source_path) {
                 throw new \RuntimeException('Archivo de origen no encontrado.');
             }
 
-            $absPath = Storage::disk('local')->path($import->source_path);
-            $chapters = $manager->parse($absPath, (string) $import->source_ext);
+            $localSource = $mediaStorage->temporaryLocalPath(
+                $import->source_path,
+                max(1, (int) $import->source_size),
+            );
+            if (! $localSource || ! is_file($localSource['path'])) {
+                throw new \RuntimeException('Archivo de origen no encontrado.');
+            }
+
+            $chapters = $manager->parse($localSource['path'], (string) $import->source_ext);
 
             if (empty($chapters)) {
                 $import->update([
@@ -74,7 +82,7 @@ class ParseChapterImport implements ShouldQueue
             }
 
             $parsedPath = 'imports/parsed/'.Str::random(40).'.json';
-            Storage::disk('local')->put(
+            $mediaStorage->putTemporary(
                 $parsedPath,
                 json_encode($full, JSON_UNESCAPED_UNICODE) ?: '[]',
             );
@@ -93,6 +101,10 @@ class ParseChapterImport implements ShouldQueue
                 'status' => ChapterImport::STATUS_FAILED,
                 'error' => 'No se pudo analizar el archivo. Revisa que el formato sea válido.',
             ]);
+        } finally {
+            if ($localSource && $localSource['temporary'] && is_file($localSource['path'])) {
+                @unlink($localSource['path']);
+            }
         }
     }
 

@@ -63,6 +63,7 @@ return [
             'path' => storage_path('logs/laravel.log'),
             'level' => env('LOG_LEVEL', 'debug'),
             'replace_placeholders' => true,
+            'tap' => [App\Logging\RedactSecrets::class],
         ],
 
         'daily' => [
@@ -71,6 +72,96 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
             'days' => env('LOG_DAILY_DAYS', 14),
             'replace_placeholders' => true,
+            'tap' => [App\Logging\RedactSecrets::class],
+        ],
+
+        /*
+        |------------------------------------------------------------------
+        | Canales por dominio (rotación diaria + redacción de secretos)
+        |------------------------------------------------------------------
+        | Cada canal público es un STACK: escribe en su archivo de dominio Y
+        | en el canal por defecto. Así el panel de Salud (que lee laravel.log)
+        | no pierde visibilidad, y a la vez un incidente de pagos/seguridad
+        | se puede seguir en un archivo limpio. Retenciones distintas:
+        | seguridad y pagos se conservan más que la actividad general.
+        */
+
+        // Autenticación y eventos de seguridad (logins, 2FA, OAuth, abuso).
+        'security' => [
+            'driver' => 'stack',
+            'channels' => ['single', 'security_file'],
+            'ignore_exceptions' => false,
+        ],
+        'security_file' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/security.log'),
+            'level' => env('LOG_LEVEL', 'debug'),
+            'days' => env('LOG_SECURITY_DAYS', 90),
+            'replace_placeholders' => true,
+            'tap' => [App\Logging\RedactSecrets::class],
+        ],
+
+        // Pagos y monetización (Stripe, wallets, ledger, webhooks).
+        'payments' => [
+            'driver' => 'stack',
+            'channels' => ['single', 'payments_file'],
+            'ignore_exceptions' => false,
+        ],
+        'payments_file' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/payments.log'),
+            'level' => env('LOG_LEVEL', 'debug'),
+            'days' => env('LOG_PAYMENTS_DAYS', 90),
+            'replace_placeholders' => true,
+            'tap' => [App\Logging\RedactSecrets::class],
+        ],
+
+        // Workers, scheduler y trabajos en segundo plano (backups, imports).
+        'workers' => [
+            'driver' => 'stack',
+            'channels' => ['single', 'workers_file'],
+            'ignore_exceptions' => false,
+        ],
+        'workers_file' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/workers.log'),
+            'level' => env('LOG_LEVEL', 'debug'),
+            'days' => env('LOG_WORKERS_DAYS', 30),
+            'replace_placeholders' => true,
+            'tap' => [App\Logging\RedactSecrets::class],
+        ],
+
+        // Integraciones externas (Google Books, OpenLibrary, Meilisearch…).
+        'integrations' => [
+            'driver' => 'stack',
+            'channels' => ['single', 'integrations_file'],
+            'ignore_exceptions' => false,
+        ],
+        'integrations_file' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/integrations.log'),
+            'level' => env('LOG_LEVEL', 'debug'),
+            'days' => env('LOG_INTEGRATIONS_DAYS', 14),
+            'replace_placeholders' => true,
+            'tap' => [App\Logging\RedactSecrets::class],
+        ],
+
+        /*
+        |------------------------------------------------------------------
+        | Producción: logs estructurados JSON (una línea por evento)
+        |------------------------------------------------------------------
+        | Para centralización futura (Loki/ELK/CloudWatch) sin rehacer nada:
+        | en producción usar LOG_STACK=structured (o añadirlo al stack).
+        | Cada línea incluye contexto (request_id, user…) ya redactado.
+        */
+        'structured' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/structured.log'),
+            'level' => env('LOG_LEVEL', 'info'),
+            'days' => env('LOG_DAILY_DAYS', 14),
+            'replace_placeholders' => true,
+            'formatter' => Monolog\Formatter\JsonFormatter::class,
+            'tap' => [App\Logging\RedactSecrets::class],
         ],
 
         'slack' => [

@@ -3,16 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QRCodeCanvas } from "qrcode.react";
 import { toast } from "sonner";
 import {
   Shield, Smartphone, Mail, Fingerprint, Key, KeyRound, Loader2, Copy, Check,
-  Plus, Trash2, AlertCircle, ShieldCheck, X, MailCheck,
+  Plus, Trash2, AlertCircle, ShieldCheck, MailCheck,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { authApi, twoFactorApi, passkeyApi, type PasskeyDevice } from "@/lib/api-auth";
+import { EmailVerificationCard } from "@/components/auth/email-verification-card";
+import { twoFactorApi, passkeyApi, type PasskeyDevice } from "@/lib/api-auth";
 import { useAuth } from "@/hooks/use-auth";
+import { DeleteAccountCard } from "@/components/account/delete-account-card";
 
 // Lectura de errores de la API: lógica pura extraída a lib/api-errors.ts para
 // poder probarla con el runner existente sin dependencias de UI.
@@ -51,8 +54,6 @@ export default function SeguridadPage() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   // ===== Estado verificar email =====
-  const [emailCode, setEmailCode] = useState("");
-  const [emailVerifyOpen, setEmailVerifyOpen] = useState(false);
   const [emailMfaCode, setEmailMfaCode] = useState("");
   const [emailMfaPending, setEmailMfaPending] = useState(false);
   const [disablePendingMethod, setDisablePendingMethod] = useState<string | null>(null);
@@ -238,24 +239,6 @@ export default function SeguridadPage() {
     toast.info("Ingresa un codigo 2FA para confirmar la desactivacion.");
   }
 
-  const sendEmailVerification = useMutation({
-    mutationFn: () => authApi.sendEmailVerification(),
-    onSuccess: () => {
-      setEmailVerifyOpen(true);
-      toast.success("Código enviado al correo. Revisa tu bandeja.");
-    },
-  });
-  const verifyEmail = useMutation({
-    mutationFn: () => authApi.verifyEmail(emailCode),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["auth", "user"] });
-      toast.success("Correo verificado.");
-      setEmailVerifyOpen(false);
-      setEmailCode("");
-    },
-    onError: (err: unknown) => toast.error(apiFieldError(err, "code", "Codigo incorrecto.")),
-  });
-
   const removePasskey = useMutation({
     mutationFn: (id: number) => passkeyApi.remove(id),
     onSuccess: () => {
@@ -356,38 +339,7 @@ export default function SeguridadPage() {
   return (
     <div className="space-y-6">
       {/* Email verificación */}
-      {user && !user.is_email_verified && (
-        <Card id="verificar-correo" className="scroll-mt-24 border-amber-500/40 bg-amber-500/5 p-4">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <p className="font-medium text-sm">Verifica tu correo electrónico</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Tu correo aún no está verificado. Verifícalo para poder publicar obras y recibir notificaciones.
-              </p>
-              {!emailVerifyOpen ? (
-                <Button size="sm" className="mt-3" onClick={() => sendEmailVerification.mutate()}
-                  disabled={sendEmailVerification.isPending}>
-                  {sendEmailVerification.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : "Enviarme código"}
-                </Button>
-              ) : (
-                <div className="mt-3 flex gap-2 items-center">
-                  <input type="text" value={emailCode}
-                    onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    placeholder="000000" className="h-9 w-32 rounded-md border border-border/60 bg-background px-3 text-center text-sm" />
-                  <Button size="sm" onClick={() => verifyEmail.mutate()}
-                    disabled={emailCode.length !== 6 || verifyEmail.isPending}>
-                    {verifyEmail.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : "Verificar"}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setEmailVerifyOpen(false)}>
-                    <X className="h-3 w-3" />
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-        </Card>
-      )}
+      {user && !user.is_email_verified && <EmailVerificationCard email={user.email} hasPassword={hasPassword} />}
 
       {/* Correo ya verificado — solo confirmación, sin opción de código */}
       {user && user.is_email_verified && (
@@ -527,9 +479,12 @@ export default function SeguridadPage() {
             <Card className="border-primary/40 bg-primary/5 p-4 space-y-3">
               <p className="text-sm font-medium">Escanea con tu app autenticadora:</p>
               <div className="flex items-center gap-3">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(totpSetup.otpauth_url)}`}
-                  alt="QR" className="h-40 w-40 rounded bg-white p-2"
+                <QRCodeCanvas
+                  value={totpSetup.otpauth_url}
+                  size={160}
+                  marginSize={4}
+                  aria-label="Código QR de la app autenticadora"
+                  className="h-40 w-40 rounded bg-white"
                 />
                 <div className="flex-1 min-w-0">
                   <p className="text-[11px] text-muted-foreground mb-1">¿No puedes escanear? Ingresa este secreto manualmente:</p>
@@ -702,6 +657,8 @@ export default function SeguridadPage() {
           />
         </div>
       </SectionCard>
+
+      <DeleteAccountCard hasPassword={hasPassword} />
     </div>
   );
 }

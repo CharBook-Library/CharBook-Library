@@ -36,7 +36,11 @@ class BookResource extends JsonResource
             'file_type' => $this->file_type,
             'file_size' => $this->file_size,
             'access_type' => $this->access_type,
+            'work_coin_price' => $this->resource->isPaidWork() ? (int) $this->work_coin_price : 0,
+            'is_paid' => $this->hasPaidContent(),
             'allow_download' => (bool) $this->allow_download,
+            'download_formats' => $this->allow_download ? app(\App\Services\Downloads\WorkDownloads::class)->availableFormats($this->resource) : [],
+            'allow_ai_summaries' => $this->allow_ai_summaries !== false,
             'price' => $this->price,
             'isbn_10' => $this->isbn_10,
             'isbn_13' => $this->isbn_13,
@@ -87,14 +91,38 @@ class BookResource extends JsonResource
         try {
             return $user->favorites()->where('book_id', $this->id)->exists();
         } catch (\Throwable $e) {
-            Log::warning('BookResource safeFavorited failed: ' . $e->getMessage());
+            Log::warning('BookResource safeFavorited failed.', [
+                'book_id' => $this->id,
+                'exception' => $e::class,
+            ]);
+            return false;
+        }
+    }
+
+    private function hasPaidContent(): bool
+    {
+        if ($this->resource->isPaidWork()) {
+            return true;
+        }
+
+        try {
+            return $this->chapters()
+                ->where('is_published', true)
+                ->where('coin_price', '>', 0)
+                ->exists();
+        } catch (\Throwable $e) {
+            Log::warning('BookResource hasPaidContent failed.', [
+                'book_id' => $this->id,
+                'exception' => $e::class,
+            ]);
+
             return false;
         }
     }
 
     private function publicFileLink(): ?string
     {
-        if ($this->access_type !== 'free' || $this->in_unlimited_catalog) {
+        if ($this->access_type !== 'free' || $this->in_unlimited_catalog || $this->resource->isPaidWork()) {
             return null;
         }
 
@@ -104,11 +132,22 @@ class BookResource extends JsonResource
                 ->where('coin_price', '>', 0)
                 ->exists();
         } catch (\Throwable $e) {
-            Log::warning('BookResource publicFileLink failed: ' . $e->getMessage());
+            Log::warning('BookResource publicFileLink failed.', [
+                'book_id' => $this->id,
+                'exception' => $e::class,
+            ]);
             return null;
         }
 
-        return $hasPaidChapters ? null : $this->file_link;
+        if ($hasPaidChapters) {
+            return null;
+        }
+
+        if ($this->file_path || $this->file_url) {
+            return url("/api/books/{$this->slug}/file-proxy");
+        }
+
+        return null;
     }
 
     private function safeStatus($user): ?string
@@ -119,7 +158,10 @@ class BookResource extends JsonResource
                 $user->shelf()->where('book_id', $this->id)->first()
             )->pivot->status;
         } catch (\Throwable $e) {
-            Log::warning('BookResource safeStatus failed: ' . $e->getMessage());
+            Log::warning('BookResource safeStatus failed.', [
+                'book_id' => $this->id,
+                'exception' => $e::class,
+            ]);
             return null;
         }
     }
@@ -138,7 +180,10 @@ class BookResource extends JsonResource
                 'comment' => $review->comment,
             ] : null;
         } catch (\Throwable $e) {
-            Log::warning('BookResource safeMyReview failed: ' . $e->getMessage());
+            Log::warning('BookResource safeMyReview failed.', [
+                'book_id' => $this->id,
+                'exception' => $e::class,
+            ]);
             return null;
         }
     }

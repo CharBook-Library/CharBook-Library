@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Notifications\TwoFactorEmailCodeNotification;
+use App\Services\AccountStatusService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -25,6 +27,8 @@ class TwoFactorController extends Controller
     private const EMAIL_CODE_TTL_MINUTES = 10;
     private const EMAIL_CODE_MAX_ATTEMPTS = 5;
     private const EMAIL_CODE_MAX_SENDS = 3;
+
+    public function __construct(private readonly AccountStatusService $accountStatus) {}
 
     // ============ TOTP (app autenticadora) ============
 
@@ -123,20 +127,29 @@ class TwoFactorController extends Controller
             throw ValidationException::withMessages(['code' => ['Codigo incorrecto o expirado.']]);
         }
 
-        $methods = $user->two_factor_methods ?? [];
-        if (! in_array('email', $methods, true)) $methods[] = 'email';
+        $recovery = $user->getConnection()->transaction(function () use ($user): ?array {
+            $lockedUser = $user->newQuery()->lockForUpdate()->findOrFail($user->getKey());
+            $methods = $lockedUser->two_factor_methods ?? [];
+            if (! in_array('email', $methods, true)) {
+                $methods[] = 'email';
+            }
 
-        $existingRecoveryCodes = $user->two_factor_recovery_codes ?? [];
-        $recovery = count($existingRecoveryCodes) > 0 ? null : $this->generateRecoveryCodes();
+            $patch = [
+                'two_factor_methods' => $methods,
+                'two_factor_enabled' => true,
+                'two_factor_confirmed_at' => $lockedUser->two_factor_confirmed_at ?? now(),
+            ];
 
-        $user->update([
-            'two_factor_methods' => $methods,
-            'two_factor_recovery_codes' => $recovery
-                ? $this->hashRecoveryCodes($recovery)
-                : $existingRecoveryCodes,
-            'two_factor_enabled' => true,
-            'two_factor_confirmed_at' => $user->two_factor_confirmed_at ?? now(),
-        ]);
+            $recovery = null;
+            if (empty($lockedUser->two_factor_recovery_codes)) {
+                $recovery = $this->generateRecoveryCodes();
+                $patch['two_factor_recovery_codes'] = $this->hashRecoveryCodes($recovery);
+            }
+
+            $lockedUser->update($patch);
+
+            return $recovery;
+        });
 
         return response()->json([
             'message' => 'Verificacion por correo activada.',
@@ -154,6 +167,10 @@ class TwoFactorController extends Controller
         $uid = cache()->get("2fa_challenge:{$data['challenge']}");
         if (! $uid) throw ValidationException::withMessages(['challenge' => ['Sesion 2FA expirada.']]);
         $user = User::findOrFail($uid);
+
+        if ($blocked = $this->accountStatus->blockedResponse($user)) {
+            return $blocked;
+        }
 
         if (! in_array('email', $user->two_factor_methods ?? [], true)) {
             throw ValidationException::withMessages(['method' => ['Metodo 2FA no disponible para esta cuenta.']]);
@@ -198,9 +215,27 @@ class TwoFactorController extends Controller
             'code' => ['required', 'string'],
             'method' => ['required', 'in:totp,email,recovery'],
         ]);
-        $uid = cache()->get("2fa_challenge:{$data['challenge']}");
-        if (! $uid) throw ValidationException::withMessages(['challenge' => ['Sesion 2FA expirada.']]);
+        $challengeKey = "2fa_challenge:{$data['challenge']}";
+        $lockKey = '2fa_consume:'.hash('sha256', $challengeKey);
+        $response = cache()->lock($lockKey, 600)
+            ->get(fn () => $this->completeChallenge($challengeKey, $data));
+
+        if (! $response instanceof JsonResponse) {
+            throw ValidationException::withMessages(['challenge' => ['Sesion 2FA expirada.']]);
+        }
+
+        return $response;
+    }
+
+    private function completeChallenge(string $challengeKey, array $data): ?JsonResponse
+    {
+        $uid = cache()->get($challengeKey);
+        if (! $uid) return null;
         $user = User::findOrFail($uid);
+
+        if ($blocked = $this->accountStatus->blockedResponse($user)) {
+            return $blocked;
+        }
 
         $methods = $user->two_factor_methods ?? [];
         $ok = match ($data['method']) {
@@ -213,10 +248,17 @@ class TwoFactorController extends Controller
 
         if (! $ok) throw ValidationException::withMessages(['code' => ['Codigo incorrecto.']]);
 
-        cache()->forget("2fa_challenge:{$data['challenge']}");
+        if (! cache()->forget($challengeKey)) {
+            return null;
+        }
         cache()->forget("2fa_code:{$data['challenge']}");
 
-        $token = $user->createToken('charbook-web', expiresAt: now()->addDays(30))->plainTextToken;
+        $expiresAtTimestamp = cache()->pull("2fa_token_expires_at:{$data['challenge']}");
+        $expiresAt = is_int($expiresAtTimestamp) && $expiresAtTimestamp > now()->timestamp
+            ? CarbonImmutable::createFromTimestamp($expiresAtTimestamp)
+            : now()->addDays(30);
+
+        $token = $user->createToken('charbook-web', expiresAt: $expiresAt)->plainTextToken;
         return response()->json([
             'token' => $token,
             'data' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email],
@@ -322,10 +364,10 @@ class TwoFactorController extends Controller
             $user->notify(new TwoFactorEmailCodeNotification($code));
         } catch (\Throwable $e) {
             cache()->forget($cacheKey);
-            Log::warning('No se pudo enviar codigo 2FA por correo.', [
+            Log::channel('security')->warning('No se pudo enviar codigo 2FA por correo.', [
                 'user_id' => $user->id,
                 'context' => $context,
-                'error' => $e->getMessage(),
+                'exception' => $e::class,
             ]);
             throw ValidationException::withMessages([
                 'email' => ['No pudimos enviar el codigo. Revisa la configuracion SMTP e intenta de nuevo.'],
@@ -400,25 +442,32 @@ class TwoFactorController extends Controller
 
     private function consumeRecoveryCode(User $user, string $code): bool
     {
-        $codes = $user->two_factor_recovery_codes ?? [];
         $normalized = strtoupper(trim($code));
 
-        foreach ($codes as $idx => $stored) {
-            $stored = (string) $stored;
-            $info = password_get_info($stored);
-            $isHashed = ($info['algoName'] ?? 'unknown') !== 'unknown';
-            $matches = $isHashed
-                ? Hash::check($normalized, (string) $stored)
-                : hash_equals(strtoupper(trim((string) $stored)), $normalized);
+        // Dos desafíos distintos pueden presentar el mismo código. Leer y
+        // actualizar bajo el bloqueo de la fila evita aceptar el mismo código.
+        return $user->getConnection()->transaction(function () use ($user, $normalized): bool {
+            $lockedUser = $user->newQuery()->lockForUpdate()->findOrFail($user->getKey());
+            $codes = $lockedUser->two_factor_recovery_codes ?? [];
 
-            if ($matches) {
-                unset($codes[$idx]);
-                $user->update(['two_factor_recovery_codes' => array_values($codes)]);
-                return true;
+            foreach ($codes as $idx => $stored) {
+                $stored = (string) $stored;
+                $info = password_get_info($stored);
+                $isHashed = ($info['algoName'] ?? 'unknown') !== 'unknown';
+                $matches = $isHashed
+                    ? Hash::check($normalized, $stored)
+                    : hash_equals(strtoupper(trim($stored)), $normalized);
+
+                if ($matches) {
+                    unset($codes[$idx]);
+                    $lockedUser->update(['two_factor_recovery_codes' => array_values($codes)]);
+
+                    return true;
+                }
             }
-        }
 
-        return false;
+            return false;
+        });
     }
 
     /** TOTP RFC 6238, ventana +/-1 slot. */

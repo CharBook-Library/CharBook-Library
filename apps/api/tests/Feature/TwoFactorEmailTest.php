@@ -121,6 +121,106 @@ class TwoFactorEmailTest extends TestCase
 
         $this->assertNull(cache()->get("2fa_challenge:{$challenge}"));
         $this->assertNull(cache()->get("2fa_code:{$challenge}"));
+
+        $this->postJson('/api/auth/two-factor/verify', [
+            'challenge' => $challenge,
+            'method' => 'email',
+            'code' => $code,
+        ])->assertUnprocessable()->assertJsonValidationErrors(['challenge']);
+        $this->assertSame(1, $user->tokens()->count());
+    }
+
+    public function test_a_challenge_already_being_verified_cannot_issue_another_token(): void
+    {
+        $user = User::factory()->create([
+            'two_factor_enabled' => true,
+            'two_factor_methods' => ['email'],
+            'two_factor_recovery_codes' => [Hash::make('FIRST-RECOV')],
+        ]);
+        $challenge = 'locked-login-challenge';
+        cache()->put("2fa_challenge:{$challenge}", $user->id, now()->addMinutes(10));
+        $input = ['challenge' => $challenge, 'method' => 'recovery', 'code' => 'FIRST-RECOV'];
+
+        $lock = cache()->lock('2fa_consume:'.hash('sha256', "2fa_challenge:{$challenge}"), 600);
+        $this->assertTrue($lock->get());
+        try {
+            $this->postJson('/api/auth/two-factor/verify', $input)
+                ->assertUnprocessable()->assertJsonValidationErrors(['challenge']);
+            $this->assertSame(0, $user->tokens()->count());
+            $this->assertCount(1, $user->fresh()->two_factor_recovery_codes);
+        } finally {
+            $lock->release();
+        }
+
+        $this->postJson('/api/auth/two-factor/verify', $input)
+            ->assertOk()->assertJsonStructure(['token', 'data' => ['id', 'name', 'email']]);
+        $this->assertSame(1, $user->tokens()->count());
+    }
+
+    public function test_recovery_codes_cannot_be_used_in_two_different_challenges(): void
+    {
+        $user = User::factory()->create([
+            'two_factor_enabled' => true,
+            'two_factor_methods' => ['email'],
+            'two_factor_recovery_codes' => [Hash::make('FIRST-RECOV'), 'LEGAC-CODES'],
+        ]);
+
+        foreach (['first-recovery-challenge', 'second-recovery-challenge'] as $challenge) {
+            cache()->put("2fa_challenge:{$challenge}", $user->id, now()->addMinutes(10));
+        }
+
+        $verify = fn (string $challenge, string $code) => $this->postJson('/api/auth/two-factor/verify', [
+            'challenge' => $challenge,
+            'method' => 'recovery',
+            'code' => $code,
+        ]);
+
+        $verify('first-recovery-challenge', 'FIRST-RECOV')->assertOk();
+        $verify('second-recovery-challenge', 'FIRST-RECOV')
+            ->assertUnprocessable()->assertJsonValidationErrors(['code']);
+        $verify('second-recovery-challenge', 'legac-codes')->assertOk();
+
+        $this->assertSame([], $user->fresh()->two_factor_recovery_codes);
+        $this->assertSame(2, $user->tokens()->count());
+    }
+
+    public function test_two_factor_login_preserves_the_requested_session_duration(): void
+    {
+        $expectedDurations = [
+            false => 8 * 60,
+            true => 30 * 24 * 60,
+        ];
+
+        foreach ($expectedDurations as $remember => $expectedMinutes) {
+            $recoveryCode = $remember ? 'REMEMBER-LOGIN' : 'SHORT-SESSION';
+            $user = User::factory()->create([
+                'email' => $remember ? 'remember@example.test' : 'short@example.test',
+                'two_factor_enabled' => true,
+                'two_factor_methods' => ['recovery'],
+                'two_factor_recovery_codes' => [Hash::make($recoveryCode)],
+            ]);
+
+            $login = $this->postJson('/api/auth/login', [
+                'email' => $user->email,
+                'password' => 'password',
+                'remember' => $remember,
+            ])->assertOk()->assertJsonPath('two_factor_required', true);
+
+            $challenge = $login->json('challenge');
+            $this->postJson('/api/auth/two-factor/verify', [
+                'challenge' => $challenge,
+                'method' => 'recovery',
+                'code' => $recoveryCode,
+            ])->assertOk();
+
+            $token = $user->tokens()->latest('id')->firstOrFail();
+            $this->assertEqualsWithDelta(
+                $expectedMinutes,
+                now()->diffInMinutes($token->expires_at),
+                1,
+            );
+            $this->assertNull(cache()->get("2fa_token_expires_at:{$challenge}"));
+        }
     }
 
     public function test_google_user_without_password_can_disable_email_two_factor_with_email_code(): void

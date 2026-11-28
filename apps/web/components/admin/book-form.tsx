@@ -20,12 +20,12 @@ import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { CategoryMultiPicker } from "@/components/admin/category-multi-picker";
-import type { Author, BookDetail } from "@/lib/types";
+import type { Author, BookDetailExtended } from "@/lib/types";
 
 interface BookFormProps {
   mode: "create" | "edit";
   /** Libro existente cuando estamos editando. */
-  initial?: BookDetail;
+  initial?: BookDetailExtended;
 }
 
 export function BookForm({ mode, initial }: BookFormProps) {
@@ -64,6 +64,8 @@ export function BookForm({ mode, initial }: BookFormProps) {
   const [isbn13, setIsbn13] = useState(initial?.isbn_13 ?? "");
   const [isFeatured, setIsFeatured] = useState(initial?.is_featured ?? false);
   const [isPublished, setIsPublished] = useState(initial?.is_published ?? true);
+  const [allowDownload, setAllowDownload] = useState(initial?.allow_download ?? false);
+  const downloadLocked = Boolean(initial?.creator) && !initial?.allow_download;
 
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverUrl, setCoverUrl] = useState(initial?.cover ?? "");
@@ -117,6 +119,7 @@ export function BookForm({ mode, initial }: BookFormProps) {
     if (isbn13) fd.append("isbn_13", isbn13);
     fd.append("is_featured", isFeatured ? "1" : "0");
     fd.append("is_published", isPublished ? "1" : "0");
+    fd.append("allow_download", allowDownload ? "1" : "0");
     fd.append("category_ids", JSON.stringify(categoryIds));
 
     if (coverFile) fd.append("cover", coverFile);
@@ -498,6 +501,18 @@ export function BookForm({ mode, initial }: BookFormProps) {
               className="h-4 w-4 accent-primary"
             />
             Destacado en la home
+          </label>
+          <label className={`flex items-center gap-2 text-sm ${downloadLocked ? "cursor-not-allowed text-muted-foreground" : "cursor-pointer"}`}>
+            <input
+              type="checkbox"
+              checked={allowDownload}
+              disabled={downloadLocked}
+              onChange={(e) => setAllowDownload(e.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+            {downloadLocked
+              ? "Descarga para Premium Plus: solo el creador puede activarla en su obra"
+              : "Descarga para Premium Plus (dominio público o con permiso del titular)"}
           </label>
         </div>
       </Card>

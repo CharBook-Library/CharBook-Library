@@ -3,6 +3,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { PresencePing } from "@/components/presence-ping";
+import { CookieConsent } from "@/components/legal/cookie-consent";
+import { LegalConsentGate } from "@/components/legal/legal-consent-gate";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(
@@ -27,6 +29,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={client}>
       <PresencePing />
       {children}
+      <LegalConsentGate />
+      <CookieConsent />
     </QueryClientProvider>
   );
 }

@@ -7,6 +7,7 @@ use App\Http\Resources\ReportResource;
 use App\Models\Report;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class ReportController extends Controller
 {
@@ -22,6 +23,12 @@ class ReportController extends Controller
             'reason' => 'required|in:' . implode(',', Report::REASONS),
             'details' => 'nullable|string|max:2000',
         ]);
+
+        if (! $this->targetExists($data['target_type'], (int) $data['target_id'])) {
+            throw ValidationException::withMessages([
+                'target_id' => 'El contenido que intentas reportar no existe o ya fue eliminado.',
+            ]);
+        }
 
         // Anti-duplicado: si el mismo usuario reportó el mismo target en últimas 24h
         $recent = Report::where('reporter_id', $request->user()->id)
@@ -43,5 +50,20 @@ class ReportController extends Controller
         ]);
 
         return (new ReportResource($report))->response()->setStatusCode(201);
+    }
+
+    private function targetExists(string $type, int $id): bool
+    {
+        $model = match ($type) {
+            'book', 'work' => \App\Models\Book::class,
+            'chapter' => \App\Models\Chapter::class,
+            'comment' => \App\Models\Comment::class,
+            'activity_comment' => \App\Models\ActivityComment::class,
+            'review' => \App\Models\Review::class,
+            'user' => \App\Models\User::class,
+            default => null,
+        };
+
+        return $model === null || $model::query()->whereKey($id)->exists();
     }
 }

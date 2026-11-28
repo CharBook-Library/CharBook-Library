@@ -3,6 +3,8 @@
 .env
 .env.backup
 .env.production
+/.env.loadtest
+/.env.restore
 .phpactor.json
 .phpunit.result.cache
 /.fleet
@@ -22,8 +24,3 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
-
-# Secretos: nunca subir .env reales (solo las plantillas *.example)
-.env.*
-!.env.example
-!.env.*.example
