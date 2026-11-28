@@ -7,8 +7,7 @@ on:
       - main
   push:
     branches:
-      - develop
-      - main
+      - "**"
   workflow_dispatch:
 
 permissions:
@@ -75,7 +74,7 @@ jobs:
         run: node --experimental-strip-types --test tests/*.test.mts
 
   e2e-selenium:
-    name: Regression E2E (Selenium headless)
+    name: E2E + UIT (Selenium headless)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -151,3 +150,19 @@ jobs:
             ${{ runner.temp }}/api.log
             ${{ runner.temp }}/web.log
           if-no-files-found: ignore
+
+  ci-status:
+    name: CI requerido
+    if: always()
+    needs: [api-tests, web-tests, e2e-selenium]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check test results
+        run: |
+          echo "API (PHPUnit): ${{ needs.api-tests.result }}"
+          echo "Web (unit tests): ${{ needs.web-tests.result }}"
+          echo "E2E + UIT (Selenium): ${{ needs.e2e-selenium.result }}"
+          if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "true" ]; then
+            echo "Hay pruebas con fallos: la fusion queda bloqueada."
+            exit 1
+          fi
