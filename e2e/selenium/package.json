@@ -1,0 +1,13 @@
+{
+  "name": "charbook-e2e-selenium",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
+    "pretest:ci": "node -e \"require('fs').mkdirSync('reports',{recursive:true})\"",
+    "test:ci": "node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/junit.xml tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "selenium-webdriver": "4.51.0"
+  }
+}
