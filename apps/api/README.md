@@ -46,6 +46,19 @@ We would like to extend our thanks to the following sponsors for funding Laravel
 
 Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
 
+## Pruebas SIT del catálogo
+
+Las pruebas SIT verifican el JSON del catálogo contra datos persistidos y el tiempo
+de respuesta de una consulta de 60 libros. Requieren PostgreSQL; en SQLite se omiten.
+Configura `DB_CONNECTION=pgsql` y las variables `DB_HOST`, `DB_PORT`, `DB_DATABASE`,
+`DB_USERNAME` y `DB_PASSWORD`, y ejecuta:
+
+```bash
+php artisan test --filter=CatalogSITTest
+```
+
+La CI ejecuta estas pruebas contra PostgreSQL 16 además de la suite habitual con SQLite.
+
 ## Code of Conduct
 
 In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
